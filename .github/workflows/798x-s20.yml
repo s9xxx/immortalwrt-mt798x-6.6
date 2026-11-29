@@ -162,7 +162,11 @@ jobs:
           done
           n_zh=$(grep -cE '^CONFIG_PACKAGE_luci-i18n-.+-zh-cn=y$' .config || true)
           echo "简体中文语言包: ${n_zh:-0} 个"
-          [ "${n_zh:-0}" -ge 5 ] || { echo "::error::简体中文语言包不足"; exit 1; }
+          # 只编 3 个机型时 zh-cn 包数量会少于全 filogic 构建（实测 4 个），
+          # 真正决定界面中文的是 LUCI_LANG_zh_Hans 开关 + uci-defaults 的 lang=zh_cn，
+          # 语言包数量只做下限守卫，避免误杀
+          grep -q '^CONFIG_LUCI_LANG_zh_Hans=y$' .config || { echo "::error::中文界面开关未生效"; exit 1; }
+          [ "${n_zh:-0}" -ge 3 ] || { echo "::error::简体中文语言包不足（${n_zh:-0}）"; exit 1; }
           grep -q '^CONFIG_PACKAGE_luci-app-store=y$' .config || { echo "::error::iStore 未生效"; exit 1; }
           grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config || { echo "::error::argon 主题未生效"; exit 1; }
 
