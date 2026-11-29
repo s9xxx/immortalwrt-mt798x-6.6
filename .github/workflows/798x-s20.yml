@@ -90,6 +90,54 @@ jobs:
           print('[ok] S20 Device 定义已修正 FIT 内核')
           PY
 
+      - name: 修复 S20 DTSI（bootargs 指向正确 eMMC 根分区 / memory 节点）
+        run: |
+          python3 - <<'PY'
+          import re, io
+          sgp = 'target/linux/mediatek/dts/mt7986a-supergateway-s20-common.dtsi'
+          clxp = 'target/linux/mediatek/dts/mt7986a-clx-s20l.dtsi'
+          sg = io.open(sgp, encoding='utf-8').read()
+          clx = io.open(clxp, encoding='utf-8').read()
+
+          def rep(pat, repl, text, count=1, flags=re.S):
+              t, n = re.subn(pat, lambda m: repl, text, count=count, flags=flags)
+              if n != 1:
+                  raise SystemExit('FAILED match (n=%d): %s' % (n, pat[:60]))
+              return t
+
+          # 1) 用同硬件 CLX_s20l 的 chosen（root=/dev/mmcblk0p5 + dm-mod）替换
+          #    原 supergateway 版的 root=PARTLABEL=rootfs（该分区不存在，导致不开机）
+          m = re.search(r'\n\tchosen \{.*?\n\t\};', clx, re.S)
+          if not m:
+              raise SystemExit('CLX chosen not found')
+          sg = rep(r'\n\tchosen \{.*?\n\t\};', m.group(0), sg)
+
+          # 2) memory 节点补 unit address + device_type（6.6 内核要求）
+          sg = rep(r'\n\tmemory \{\n\t\treg = <0 0x40000000 0 0x80000000>;\n\t\};',
+                   '\n\tmemory@40000000 {\n\t\treg = <0 0x40000000 0 0x80000000>;\n\t\tdevice_type = "memory";\n\t};', sg)
+
+          io.open(sgp, 'w', encoding='utf-8', newline='\n').write(sg)
+          print('[ok] S20 DTSI 启动参数/内存节点已修正（参照 CLX_s20l）')
+          PY
+
+      - name: 注入 S20 统一网口配置（2WAN+5LAN 独立 DTSI）
+        run: |
+          python3 - <<'PY'
+          import base64, io, os
+          dst = "target/linux/mediatek/dts"
+          files = {
+              'mt7986a-s20-2wan5lan-eth.dtsi': 'Ly8gU1BEWC1MaWNlbnNlLUlkZW50aWZpZXI6IEdQTC0yLjAtb3ItbGF0ZXIgT1IgTUlUCi8qCiAqIFMyMCDns7vliJfnu5/kuIDnvZHlj6PphY3nva7vvJoyIHggMi41RyBXQU4gKFJUTDgyMjFCOiBwaHk1IC8gcGh5NykgKyA1IHggMUcgTEFOIChNVDc1MzEpCiAqIOeLrOeri+aIkOaWh+S7tuS+myBzdXBlcmdhdGV3YXlfczIwbC9tL3Ag5LiJ5Liq5py65Z6LIGluY2x1ZGXvvIzpgb/lhY3lkITmnLrlnovnvZHlj6PlrprkuYnkuI3kuIDoh7TjgIIKICovCgomZXRoIHsKCXN0YXR1cyA9ICJva2F5IjsKCglnbWFjMDogbWFjQDAgewoJCWNvbXBhdGlibGUgPSAibWVkaWF0ZWssZXRoLW1hYyI7CgkJcmVnID0gPDA+OwoJCXBoeS1tb2RlID0gIjI1MDBiYXNlLXgiOwoJCW52bWVtLWNlbGxzID0gPCZtYWNhZGRyX2ZhY3RvcnlfMmEgMD47CgkJbnZtZW0tY2VsbC1uYW1lcyA9ICJtYWMtYWRkcmVzcyI7CgoJCWZpeGVkLWxpbmsgewoJCQlzcGVlZCA9IDwyNTAwPjsKCQkJZnVsbC1kdXBsZXg7CgkJCXBhdXNlOwoJCX07Cgl9OwoKCWdtYWMxOiBtYWNAMSB7CgkJY29tcGF0aWJsZSA9ICJtZWRpYXRlayxldGgtbWFjIjsKCQlyZWcgPSA8MT47CgkJbnZtZW0tY2VsbHMgPSA8Jm1hY2FkZHJfZmFjdG9yeV8yNCAwPjsKCQludm1lbS1jZWxsLW5hbWVzID0gIm1hYy1hZGRyZXNzIjsKCQlwaHktbW9kZSA9ICIyNTAwYmFzZS14IjsKCQlwaHktaGFuZGxlID0gPCZwaHk3PjsKCX07CgoJbWRpbzogbWRpby1idXMgewoJCSNhZGRyZXNzLWNlbGxzID0gPDE+OwoJCSNzaXplLWNlbGxzID0gPDA+OwoKCQlwaHk1OiBldGhlcm5ldC1waHlANSB7CgkJCWNvbXBhdGlibGUgPSAiZXRoZXJuZXQtcGh5LWllZWU4MDIuMy1jNDUiOwoJCQlyZWcgPSA8NT47CgkJCXJlc2V0LWFzc2VydC11cyA9IDwxMDAwMDA+OwoJCQlyZXNldC1kZWFzc2VydC11cyA9IDwxMDAwMDA+OwoJCQlyZXNldC1ncGlvcyA9IDwmcGlvIDQ4IEdQSU9fQUNUSVZFX0xPVz47CgkJCWludGVycnVwdC1wYXJlbnQgPSA8JnBpbz47CgkJCWludGVycnVwdHMgPSA8NDcgSVJRX1RZUEVfTEVWRUxfTE9XPjsKCQkJcmVhbHRlayxhbGRwcy1lbmFibGU7CgkJCXJlYWx0ZWssbGVkLWxpbmstc2VsZWN0ID0gPDB4YTcgMHgwMyAweDA+OwoJCQlyZWFsdGVrLGxlZC1hY3Qtc2VsZWN0ID0gPDB4MzIxYj47CgkJfTsKCgkJcGh5NzogZXRoZXJuZXQtcGh5QDcgewoJCQljb21wYXRpYmxlID0gImV0aGVybmV0LXBoeS1pZWVlODAyLjMtYzQ1IjsKCQkJcmVnID0gPDc+OwoJCQlyZXNldC1hc3NlcnQtdXMgPSA8MTAwMDAwPjsKCQkJcmVzZXQtZGVhc3NlcnQtdXMgPSA8MTAwMDAwPjsKCQkJcmVzZXQtZ3Bpb3MgPSA8JnBpbyA2IEdQSU9fQUNUSVZFX0xPVz47CgkJCWludGVycnVwdC1wYXJlbnQgPSA8JnBpbz47CgkJCWludGVycnVwdHMgPSA8NDYgSVJRX1RZUEVfTEVWRUxfTE9XPjsKCQkJcmVhbHRlayxhbGRwcy1lbmFibGU7CgkJCXJlYWx0ZWssbGVkLWxpbmstc2VsZWN0ID0gPDB4YTcgMHgwMyAweDA+OwoJCQlyZWFsdGVrLGxlZC1hY3Qtc2VsZWN0ID0gPDB4MzIxYj47CgkJfTsKCgkJc3dpdGNoOiBzd2l0Y2hAMWYgewoJCQljb21wYXRpYmxlID0gIm1lZGlhdGVrLG10NzUzMSI7CgkJCXJlZyA9IDwzMT47CgkJCXJlc2V0LWdwaW9zID0gPCZwaW8gNSBHUElPX0FDVElWRV9ISUdIPjsKCQkJaW50ZXJydXB0LWNvbnRyb2xsZXI7CgkJCSNpbnRlcnJ1cHQtY2VsbHMgPSA8MT47CgkJCWludGVycnVwdC1wYXJlbnQgPSA8JnBpbz47CgkJCWludGVycnVwdHMgPSA8NjYgSVJRX1RZUEVfTEVWRUxfSElHSD47CgoJCQlwb3J0cyB7CgkJCQkjYWRkcmVzcy1jZWxscyA9IDwxPjsKCQkJCSNzaXplLWNlbGxzID0gPDA+OwoKCQkJCXBvcnRAMCB7CgkJCQkJcmVnID0gPDA+OwoJCQkJCWxhYmVsID0gImxhbjEiOwoJCQkJfTsKCgkJCQlwb3J0QDEgewoJCQkJCXJlZyA9IDwxPjsKCQkJCQlsYWJlbCA9ICJsYW4yIjsKCQkJCX07CgoJCQkJcG9ydEAyIHsKCQkJCQlyZWcgPSA8Mj47CgkJCQkJbGFiZWwgPSAibGFuMyI7CgkJCQl9OwoKCQkJCXBvcnRAMyB7CgkJCQkJcmVnID0gPDM+OwoJCQkJCWxhYmVsID0gImxhbjQiOwoJCQkJfTsKCgkJCQlwb3J0QDQgewoJCQkJCXJlZyA9IDw0PjsKCQkJCQlsYWJlbCA9ICJsYW41IjsKCQkJCX07CgoJCQkJcG9ydEA1IHsKCQkJCQlyZWcgPSA8NT47CgkJCQkJbGFiZWwgPSAid2FuMiI7CgkJCQkJcGh5LW1vZGUgPSAiMjUwMGJhc2UteCI7CgkJCQkJcGh5LWhhbmRsZSA9IDwmcGh5NT47CgkJCQl9OwoKCQkJCXBvcnRANiB7CgkJCQkJcmVnID0gPDY+OwoJCQkJCWxhYmVsID0gImNwdSI7CgkJCQkJZXRoZXJuZXQgPSA8JmdtYWMwPjsKCQkJCQlwaHktbW9kZSA9ICIyNTAwYmFzZS14IjsKCgkJCQkJZml4ZWQtbGluayB7CgkJCQkJCXNwZWVkID0gPDI1MDA+OwoJCQkJCQlmdWxsLWR1cGxleDsKCQkJCQkJcGF1c2U7CgkJCQkJfTsKCQkJCX07CgkJCX07CgkJfTsKCX07Cn07Cg==',
+              'mt7986a-supergateway-s20l.dts': 'Ly8gU1BEWC1MaWNlbnNlLUlkZW50aWZpZXI6IEdQTC0yLjAtb3ItbGF0ZXIgT1IgTUlUCgovZHRzLXYxLzsKI2luY2x1ZGUgIm10Nzk4NmEtc3VwZXJnYXRld2F5LXMyMC1jb21tb24uZHRzaSIKI2luY2x1ZGUgIm10Nzk4NmEtczIwLTJ3YW41bGFuLWV0aC5kdHNpIgoKLyB7Cgltb2RlbCA9ICJTdXBlciBHYXRld2F5IFMyMEwiOwoJY29tcGF0aWJsZSA9ICJzdXBlcmdhdGV3YXksczIwbCIsICJtZWRpYXRlayxtdDc5ODZhIjsKCglhbGlhc2VzIHsKCQlsYWJlbC1tYWMtZGV2aWNlID0gJmdtYWMxOwoJfTsKfTsK',
+              'mt7986a-supergateway-s20m.dts': 'Ly8gU1BEWC1MaWNlbnNlLUlkZW50aWZpZXI6IEdQTC0yLjAtb3ItbGF0ZXIgT1IgTUlUCgovZHRzLXYxLzsKI2luY2x1ZGUgIm10Nzk4NmEtc3VwZXJnYXRld2F5LXMyMC1jb21tb24uZHRzaSIKI2luY2x1ZGUgIm10Nzk4NmEtczIwLTJ3YW41bGFuLWV0aC5kdHNpIgoKLyB7Cgltb2RlbCA9ICJTdXBlciBHYXRld2F5IFMyME0iOwoJY29tcGF0aWJsZSA9ICJzdXBlcmdhdGV3YXksczIwbSIsICJtZWRpYXRlayxtdDc5ODZhIjsKCglhbGlhc2VzIHsKCQlsYWJlbC1tYWMtZGV2aWNlID0gJmdtYWMxOwoJfTsKCglncGlvLWxlZHMgewoJCS9kZWxldGUtbm9kZS8gd2xhbjVnX2xlZDsKCQkvZGVsZXRlLW5vZGUvIHdsYW4yZ19sZWQ7Cgl9Owp9OwoKJndpZmkgewoJc3RhdHVzID0gImRpc2FibGVkIjsKfTsK',
+              'mt7986a-supergateway-s20p.dts': 'Ly8gU1BEWC1MaWNlbnNlLUlkZW50aWZpZXI6IEdQTC0yLjAtb3ItbGF0ZXIgT1IgTUlUCgovZHRzLXYxLzsKI2luY2x1ZGUgIm10Nzk4NmEtc3VwZXJnYXRld2F5LXMyMC1jb21tb24uZHRzaSIKI2luY2x1ZGUgIm10Nzk4NmEtczIwLTJ3YW41bGFuLWV0aC5kdHNpIgoKLyB7Cgltb2RlbCA9ICJTdXBlciBHYXRld2F5IFMyMFAiOwoJY29tcGF0aWJsZSA9ICJzdXBlcmdhdGV3YXksczIwcCIsICJtZWRpYXRlayxtdDc5ODZhIjsKCglhbGlhc2VzIHsKCQlsYWJlbC1tYWMtZGV2aWNlID0gJmdtYWMxOwoJfTsKfTsK',
+          }
+          for name, b64 in files.items():
+              data = base64.b64decode(b64)
+              with io.open(os.path.join(dst, name), "wb") as fh:
+                  fh.write(data)
+              print("[ok] 注入网口 DTS:", name, len(data))
+          PY
+
       - name: 释放磁盘空间并加大 swap
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
