@@ -184,7 +184,10 @@ jobs:
           mkdir -p "$CCACHE_DIR"
           ccache -s 2>/dev/null || true
           set -o pipefail
-          if make -j"$(nproc)" 2>&1 | tee build.log; then
+          NPROC=$(nproc)
+          JOBS=$(( NPROC * 2 + 2 ))
+          echo ">>> CPU $NPROC 核，编译并行度 $JOBS"
+          if make -j"$JOBS" 2>&1 | tee build.log; then
             echo ">>> ✅ 编译成功"
           else
             echo "::warning::并行编译失败，单线程 V=s 复现真实错误"
