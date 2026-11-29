@@ -24,6 +24,8 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   DEVICES: supergateway_s20l supergateway_s20m supergateway_s20p
+  FIRMWARE_NAME: immortalwrt
+  MAINLINE_VERSION: 6.6
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 1500M
   CCACHE_COMPRESS: 'true'
@@ -222,7 +224,26 @@ jobs:
           ls -lh out | head -40
           n=$(ls out 2>/dev/null | wc -l)
           [ "$n" -gt 0 ] || { echo "::error::没有产物"; exit 1; }
+          DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
+          for f in out/*; do
+            [ -f "$f" ] || continue
+            b=$(basename "$f")
+            case "$b" in
+              sha256sums.txt|sha256sums|profiles.json|config.buildinfo|feeds.buildinfo|*.manifest) continue ;;
+            esac
+            for d in $DEVICES; do
+              case "$b" in
+                *"${d}"-*)
+                  tail="${b#*"${d}"-}"
+                  mv -f "$f" "out/${FIRMWARE_NAME}-${MAINLINE_VERSION}-${DATE}-${d}-${tail}"
+                  break
+                  ;;
+              esac
+            done
+          done
+          ls -lh out
           miss=""
+
           for d in $DEVICES; do
             ls out/*"$d"*-sysupgrade.* >/dev/null 2>&1 || miss="$miss $d"
           done
