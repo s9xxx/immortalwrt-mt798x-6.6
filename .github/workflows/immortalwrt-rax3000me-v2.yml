@@ -51,7 +51,7 @@ jobs:
   build:
     name: 🏗️ RAX3000M-e V2（官方 25.12 + AN8855 独占 reset）
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 360
     steps:
       - name: 检出构建仓库
         uses: actions/checkout@v4
@@ -498,7 +498,11 @@ jobs:
           # 2026-11-28 SL-3000 / RAX V2 日志均证实 cp: cannot stat 拖挂 make world；
           # telephony feed 中 librem、baresip 都依赖 +libre；目标默认配置会选中 librem，
           # 只关 libre/baresip 会被 defconfig 重新拉起，故三者必须一起关闭。
-          for s in semodule-utils semodule-expand semodule-link semodule-package semodule-unpackage serialconsole tinyionice tgt libre librem baresip; do
+          # oscam 3.x 在 24.10/6.6 交叉环境编译失败（2026-11-28 SL-3000 日志：
+          # ERROR: package/feeds/packages/oscam failed to build），失败后 make world 继续
+          # 空转到 350min 超时被取消；oscam 是 CAS 读卡/机顶盒软件，非路由器固件必需，
+          # 连同 LuCI 入口一起关掉，避免拖垮整机构建。
+          for s in semodule-utils semodule-expand semodule-link semodule-package semodule-unpackage serialconsole tinyionice tgt libre librem baresip oscam luci-app-oscam luci-i18n-oscam-zh-cn; do
             echo "# CONFIG_PACKAGE_${s} is not set" >> .config
           done
           make defconfig
@@ -517,12 +521,12 @@ jobs:
           if grep -q '^CONFIG_PACKAGE_libopen62541=y$' .config; then
             echo "::error::libopen62541 仍被选中，CMake TPM2_LIB 缺失会失败"; exit 1
           fi
-          for s in semodule-utils semodule-expand semodule-link semodule-package semodule-unpackage serialconsole tinyionice tgt libre librem baresip; do
+          for s in semodule-utils semodule-expand semodule-link semodule-package semodule-unpackage serialconsole tinyionice tgt libre librem baresip oscam luci-app-oscam luci-i18n-oscam-zh-cn; do
             if grep -q "^CONFIG_PACKAGE_${s}=y$" .config; then
               echo "::error::${s} 仍被选中，install 阶段会因产物路径缺失失败"; exit 1
             fi
           done
-          echo "✔ rust / rustdesk / shadowsocks-rust / squid / btop / libopen62541 / semodule-utils / serialconsole / tinyionice / tgt / libre / librem / baresip 已关闭"
+          echo "✔ rust / rustdesk / shadowsocks-rust / squid / btop / libopen62541 / semodule-utils / serialconsole / tinyionice / tgt / libre / librem / baresip / oscam 已关闭"
 
       - name: 下载源码包
         run: |
