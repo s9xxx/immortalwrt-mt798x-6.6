@@ -1,0 +1,260 @@
+# ImmortalWrt 24.10-6.6 — S20 系列（S20L / S20M / S20P，MT7986A）固件构建
+# 源码树自带 supergateway_s20l/m/p 的 DTS + filogic.mk 定义（用户仓库里的全套三机型）
+# 定时：每周二 08:00（北京时间）= UTC 00:00（cron 0 0 * * 2）
+# 主题：luci-theme-argon（feeds 自带）+ iStore 软件中心 + 全量简体中文包 + 强制中文界面
+# Release：编译成功发布，tag = immortalwrt-798x-s20-YYYYMMDD
+name: 🛠️ ImmortalWrt 798x S20 Series Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      make_release:
+        description: 编译完成后发布 Release
+        type: boolean
+        default: true
+  schedule:
+    - cron: '0 0 * * 2'
+permissions:
+  contents: write
+
+concurrency:
+  group: immortalwrt-798x-s20
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  DEVICES: supergateway_s20l supergateway_s20m supergateway_s20p
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 1500M
+  CCACHE_COMPRESS: 'true'
+  CCACHE_NOHASHDIR: 'true'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout 源码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 释放磁盘空间并加大 swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache /usr/local/share/boost \
+                      /usr/local/lib/node_modules /usr/lib/jvm \
+                      /usr/share/swift /usr/share/miniconda /usr/share/rust \
+                      /usr/share/kotlinc /usr/share/gradle-* /opt/az \
+                      /opt/microsoft /usr/local/aws-cli /usr/local/.ghcup \
+                      /etc/mysql /etc/php /usr/local/go /opt/pipx 2>/dev/null || true
+          sudo systemctl stop docker docker.socket containerd 2>/dev/null || true
+          sudo rm -rf /var/lib/docker /var/lib/containerd 2>/dev/null || true
+          sudo rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* 2>/dev/null || true
+          sudo apt-get clean 2>/dev/null || true
+          sudo rm -rf /snap /var/lib/snapd 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /swapfile /mnt/swapfile 2>/dev/null || true
+          if sudo fallocate -l 4G /swapfile 2>/dev/null; then
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile >/dev/null 2>&1 && sudo swapon /swapfile && echo ">>> swap 4G 已启用"
+          fi
+          df -hT $PWD
+
+      - name: 安装编译依赖
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get update -qq -o Acquire::Retries=3 || sudo -E apt-get update -qq
+          for i in 1 2 3; do
+            if timeout 1500 sudo -E apt-get install -y --no-install-recommends \
+              ack antlr3 asciidoc autoconf automake autopoint binutils bison \
+              build-essential bzip2 ccache clang cmake cpio curl \
+              device-tree-compiler flex gawk gcc-multilib g++-multilib \
+              genisoimage gettext git gperf haveged help2man intltool \
+              libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev \
+              libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev \
+              libncurses5-dev libncursesw5-dev libpython3-dev libreadline-dev \
+              libssl-dev libtool libxslt1-dev lld llvm lrzsz msmtp ninja-build \
+              p7zip p7zip-full patch pkgconf python3 python3-pyelftools \
+              python3-setuptools qemu-utils rsync scons squashfs-tools \
+              subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto \
+              xxd zlib1g-dev; then echo ">>> 依赖安装完成"; break; fi
+            echo ">>> 第 $i 次安装失败，30 秒后重试"; sleep 30
+          done
+
+      - name: 恢复 ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-798x-s20-${{ github.run_id }}
+          restore-keys: |
+            ccache-798x-s20-
+            ccache-filogic-
+
+      - name: 更新并安装 feeds（含 iStore 市场）
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" feed
+          for i in 1 2 3; do
+            if ./scripts/feeds update -a && ./scripts/feeds install -a; then echo ">>> feeds 完成"; break; fi
+            echo ">>> 第 $i 次 feeds 失败，20 秒后重试"; rm -rf feeds; sleep 20
+            [ "$i" = "3" ] && exit 1
+          done
+          bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" store
+          bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" theme
+          bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" collections
+
+      - name: 修补 libffi InstallDev（删除失效的 fficonfig.h 硬拷）
+        shell: bash
+        run: |
+          f=feeds/packages/libs/libffi/Makefile
+          if [ ! -f "$f" ] || ! grep -qF 'fficonfig.h' "$f"; then echo ">>> 无需处理"; exit 0; fi
+          python3 - "$f" <<'PY'
+          import re, sys
+          p = sys.argv[1]
+          s = open(p, encoding="utf-8").read()
+          pats = [
+              re.compile(r"\t\$\(CP\) \\\n\t\t\$\(PKG_BUILD_DIR\)/\$\(GNU_TARGET_NAME\)\*/fficonfig\.h \\\n\t\t\$\(1\)/usr/include/\n"),
+              re.compile(r"\t@ffi=[^\n]*\\\n\tif \[ -n \"\$+ffi\" \]; then[^\n]*\\\n\telse echo [^\n]*\n"),
+          ]
+          n = 0
+          for pat in pats:
+              s, k = pat.subn("", s); n += k
+          if n == 0: print("SKIP: 未匹配到 fficonfig.h 拷贝段"); sys.exit(1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("PATCHED: 删除了 %d 段" % n)
+          PY
+
+      - name: 生成 .config（S20 三机型 + iStore + 中文）
+        run: |
+          : > .config
+          cat >> .config <<'CFG'
+          CONFIG_TARGET_mediatek=y
+          CONFIG_TARGET_mediatek_filogic=y
+          CONFIG_TARGET_MULTI_PROFILE=y
+          CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          CONFIG_PACKAGE_luci-app-store=y
+          CONFIG_PACKAGE_luci-i18n-store-zh-cn=y
+          CONFIG_LUCI_LANG_zh_Hans=y
+          CONFIG_PACKAGE_libmbedtls=y
+          CONFIG_PACKAGE_libustream-mbedtls=y
+          CFG
+          sed -i 's/^          //' .config
+          for d in $DEVICES; do
+            echo "CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_${d}=y" >> .config
+          done
+          # 主题 + 全量 zh-cn 语言包 + iStore 由 vendor.sh config 注入
+          bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" config .config
+          make defconfig
+          # 显式再打开一次机型（defconfig 可能把 MULTI_PROFILE 下的机型压回 n）
+          for d in $DEVICES; do
+            sed -i "s/^# CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_${d} is not set$/CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_${d}=y/" .config
+          done
+          make defconfig
+          bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" uci-defaults
+          echo "===== 校验 ====="
+          for d in $DEVICES; do
+            grep -q "^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_${d}=y$" .config \
+              || { echo "::error::机型未生效: $d"; exit 1; }
+          done
+          n_zh=$(grep -cE '^CONFIG_PACKAGE_luci-i18n-.+-zh-cn=y$' .config || true)
+          echo "简体中文语言包: ${n_zh:-0} 个"
+          [ "${n_zh:-0}" -ge 5 ] || { echo "::error::简体中文语言包不足"; exit 1; }
+          grep -q '^CONFIG_PACKAGE_luci-app-store=y$' .config || { echo "::error::iStore 未生效"; exit 1; }
+          grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config || { echo "::error::argon 主题未生效"; exit 1; }
+
+      - name: 下载源码包
+        run: |
+          for i in 1 2 3; do
+            if make -j8 download < /dev/null; then echo ">>> 下载完成"; break; fi
+            echo ">>> 第 $i 次下载有失败项，重试"; sleep 15
+          done
+          make -j1 download < /dev/null 2>&1 | tail -20 || true
+
+      - name: 编译固件
+        run: |
+          export CCACHE_DIR CCACHE_MAXSIZE CCACHE_COMPRESS CCACHE_NOHASHDIR
+          mkdir -p "$CCACHE_DIR"
+          ccache -s 2>/dev/null || true
+          set -o pipefail
+          if make -j"$(nproc)" 2>&1 | tee build.log; then
+            echo ">>> ✅ 编译成功"
+          else
+            echo "::warning::并行编译失败，单线程 V=s 复现真实错误"
+            make -j1 V=s 2>&1 | tee -a error.log || true
+            tail -150 error.log || true
+            exit 1
+          fi
+          ccache -s 2>/dev/null || true
+
+      - name: 上传编译日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-798x-s20
+          path: |
+            build.log
+            error.log
+            .config
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: 收集产物
+        id: collect
+        run: |
+          mkdir -p out
+          find bin/targets/mediatek/filogic -maxdepth 1 -type f \
+            \( -name '*.bin' -o -name '*.itb' -o -name '*.img' -o -name '*.img.gz' \
+               -o -name '*.tar.gz' -o -name '*.squashfs' \
+               -o -name 'sha256sums' -o -name 'profiles.json' \) \
+            -exec cp {} out/ \; 2>/dev/null || true
+          ls -lh out | head -40
+          n=$(ls out 2>/dev/null | wc -l)
+          [ "$n" -gt 0 ] || { echo "::error::没有产物"; exit 1; }
+          miss=""
+          for d in $DEVICES; do
+            ls out/*"$d"*-sysupgrade.* >/dev/null 2>&1 || miss="$miss $d"
+          done
+          [ -z "$miss" ] || { echo "::error::以下机型缺 sysupgrade 产物：$miss"; exit 1; }
+          (cd out && sha256sum ./* > sha256sums.txt)
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImmortalWrt-798x-s20
+          path: out/
+          retention-days: 14
+
+      - name: 发布 Release
+        if: ${{ github.event_name == 'schedule' || inputs.make_release != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="immortalwrt-798x-s20-$(TZ=Asia/Shanghai date +%Y%m%d)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            OLD="$TAG"; TAG="${TAG}-r${GITHUB_RUN_NUMBER}"
+            echo "::warning::${OLD} 已存在，本次使用 ${TAG}"
+          fi
+          cat > notes.md <<EOF
+          ImmortalWrt 24.10-6.6 自动编译：S20 系列（S20L / S20M / S20P）
+
+          - 触发方式: ${{ github.event_name }}
+          - target: mediatek/filogic
+          - 机型: $DEVICES
+          - 主题: luci-theme-argon + iStore 软件中心 + 简体中文
+          - 提交: ${{ github.sha }}
+          - 日志: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EOF
+          for i in 1 2 3 4 5; do
+            if gh release create "$TAG" out/* --title "ImmortalWrt S20 Series ($(TZ=Asia/Shanghai date +%Y-%m-%d))" --notes-file notes.md; then
+              echo ">>> ✅ 已发布: $TAG"; exit 0
+            fi
+            echo ">>> 第 $i 次发布失败，30 秒后重试"; sleep 30
+          done
+          echo "::error::Release 发布失败，产物已保留在 Actions artifact"
+          exit 1
