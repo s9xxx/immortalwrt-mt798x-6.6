@@ -448,6 +448,12 @@ jobs:
           # 但 24.10/6.6 环境找不到 TPM2 库 → CMake TPM2_LIB-NOTFOUND，
           # 拖挂 make world；OPC UA 库不是路由器固件必需，直接关掉。
           echo "# CONFIG_PACKAGE_libopen62541 is not set" >> .config
+          # privoxy 3.0.34 在 24.10/6.6 交叉环境编译报 client_tags_mutex undeclared
+          # （cgisimple.c:376，上游源码缺陷），拖挂 make world；代理工具非固件必需，
+          # 连同 LuCI 入口/中文包一起关掉。
+          for s in privoxy luci-app-privoxy luci-i18n-privoxy-zh-cn; do
+            echo "# CONFIG_PACKAGE_${s} is not set" >> .config
+          done
           # semodule-utils 3.6 的 make install 不落 ipkg-install/usr/bin/semodule_expand，
           # install 阶段报 No such file or directory 并拖挂 make world；serialconsole
           # 的 install 规则指向 ipkg-install/usr/local/bin/sc，同样与实际产物路径不一致。
@@ -482,12 +488,15 @@ jobs:
           if grep -q '^CONFIG_PACKAGE_libopen62541=y$' .config; then
             echo "::error::libopen62541 仍被选中，CMake TPM2_LIB 缺失会失败"; exit 1
           fi
+          if grep -q '^CONFIG_PACKAGE_privoxy=y$' .config; then
+            echo "::error::privoxy 仍被选中，client_tags_mutex 未声明会编译失败"; exit 1
+          fi
           for s in semodule-utils semodule-expand semodule-link semodule-package semodule-unpackage serialconsole tinyionice tgt libre librem baresip oscam luci-app-oscam luci-i18n-oscam-zh-cn; do
             if grep -q "^CONFIG_PACKAGE_${s}=y$" .config; then
               echo "::error::${s} 仍被选中，install 阶段会因产物路径缺失失败"; exit 1
             fi
           done
-          echo "✔ rust / rustdesk / shadowsocks-rust / squid / btop / libopen62541 / semodule-utils / serialconsole / tinyionice / tgt / libre / librem / baresip / oscam 已关闭"
+          echo "✔ rust / rustdesk / shadowsocks-rust / squid / btop / libopen62541 / privoxy / semodule-utils / serialconsole / tinyionice / tgt / libre / librem / baresip / oscam 已关闭"
 
       - name: 下载源码包
         run: |
