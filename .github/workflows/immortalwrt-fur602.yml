@@ -225,6 +225,11 @@ jobs:
           # MODPOST 零编译 → "mt_wifi.ko is missing"（run 47811416874 的根因）。
           CONFIG_MTK_WIFI_MODE_AP=m
           CONFIG_MTK_MT_AP_SUPPORT=m
+          # patch 011-fix-wext-txpwr 的 rtmp_get_mgmtpwr() 无守卫引用
+          # ApCfg.MgmtTxPwr/EpaFeGain/wdev->TxPwrDelta，这三个成员全部在
+          # #ifdef MGMT_TXPWR_CTRL 下（rtmp.h:2638/5675）。不开这个编译必挂
+          # "has no member named 'MgmtTxPwr'"（run 47823484735 的根因）。
+          CONFIG_MTK_MGMT_TXPWR_CTRL=y
           CONFIG_MTK_WARP_V2=y
           CONFIG_MTK_WHNAT_SUPPORT=m
           CONFIG_MTK_SUPPORT_OPENWRT=y
@@ -265,6 +270,8 @@ jobs:
           # 终检：这两个符号决定 mt_wifi 模块是否真的进 obj-m，缺失必须立刻失败
           grep -qE '^CONFIG_MTK_MT_AP_SUPPORT=[ym]$' .config \
             || { echo "::error::CONFIG_MTK_MT_AP_SUPPORT 未选中，mt_wifi 将空编译出 ko 缺失"; exit 1; }
+          grep -qE '^CONFIG_MTK_MGMT_TXPWR_CTRL=y$' .config \
+            || { echo "::error::CONFIG_MTK_MGMT_TXPWR_CTRL 未选中，patch 011 的 mgmtpwr 成员不存在会编译挂"; exit 1; }
 
           # 主题与默认语言 uci-defaults（argon + zh_cn 强制）
           echo argon > "$GITHUB_WORKSPACE/.theme"
