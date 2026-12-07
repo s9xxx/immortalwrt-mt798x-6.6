@@ -38,7 +38,7 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 1500M
+  CCACHE_MAXSIZE: 9G
   CCACHE_COMPRESS: 'true'
   CCACHE_NOHASHDIR: 'true'
   THEME: argon
@@ -65,6 +65,19 @@ jobs:
           docker-images: true
           swap-storage: true
 
+      - name: 重建 12G swap（闭源 mt_wifi 内核模块编译吃内存，防 OOM）
+        run: |
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /swapfile /mnt/swapfile 2>/dev/null || true
+          if sudo fallocate -l 12G /swapfile 2>/dev/null; then
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile >/dev/null 2>&1 && sudo swapon /swapfile && echo ">>> swap 12G 已启用"
+          else
+            echo "::warning::swap 12G 创建失败，继续"
+          fi
+          df -h / | tail -1
+          free -h
+
       - name: 安装编译依赖
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -83,6 +96,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.CCACHE_DIR }}
+          # 失败也回写缓存，避免编译崩了导致 ccache 丢失、下次又全量编译
+          save-always: true
           key: ccache-fur602-${{ github.run_id }}
           restore-keys: |
             ccache-fur602-
@@ -254,10 +269,16 @@ jobs:
             echo ">>> ✅ 编译成功"
           else
             echo "::warning::并行编译失败，改用单线程 V=s 复现真实错误"
+            # mt_wifi 是内核模块：并行编译失败会残留 .compiled stamp，
+            # 直接 make -j1 V=s 会跳过编译只走到 install 报 "ko is missing"，
+            # 看不到真实错误。先 clean 掉 mt_wifi/warp/conninfra 再 V=s 重编。
+            make -j1 V=s package/mtk/drivers/mt_wifi/clean \
+                 package/mtk/drivers/warp/clean \
+                 package/mtk/drivers/conninfra/clean 2>&1 | tee -a error.log || true
             make -j1 V=s 2>&1 | tee -a error.log || true
             echo "===== error.log 尾部 150 行 ====="
             tail -150 error.log || true
-            detail=$(grep -E 'error:|Error [0-9]+|\*\*\* \[' error.log | tail -12 \
+            detail=$(grep -E 'error:|Error [0-9]+|\*\*\* \[|undefined reference|undefined symbol' error.log | tail -12 \
                      | sed -e 's/%/%25/g' -e 's/\r//g' -e 's/$/%0A/' | tr -d '\n')
             [ -n "$detail" ] || detail=$(tail -12 error.log | sed -e 's/%/%25/g' -e 's/\r//g' -e 's/$/%0A/' | tr -d '\n')
             echo "::error title=真实报错::${detail}"
