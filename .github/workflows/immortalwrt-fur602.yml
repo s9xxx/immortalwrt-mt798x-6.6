@@ -220,6 +220,11 @@ jobs:
           CONFIG_MTK_THIRD_IF_NONE=y
           CONFIG_MTK_WIFI_DRIVER=y
           CONFIG_MTK_WIFI_BASIC_FUNC=y
+          # Main Mode 选择：WIFI_MODE_AP select MT_AP_SUPPORT。mt_wifi_ap/Makefile
+          # 用 obj-$(CONFIG_MT_AP_SUPPORT) += mt_wifi.o 生成模块；缺了它 obj 为空、
+          # MODPOST 零编译 → "mt_wifi.ko is missing"（run 47811416874 的根因）。
+          CONFIG_MTK_WIFI_MODE_AP=m
+          CONFIG_MTK_MT_AP_SUPPORT=m
           CONFIG_MTK_WARP_V2=y
           CONFIG_MTK_WHNAT_SUPPORT=m
           CONFIG_MTK_SUPPORT_OPENWRT=y
@@ -251,6 +256,15 @@ jobs:
           bash "$V" collections
           bash "$V" config .config
           make defconfig > /dev/null
+          # defconfig 可能压回 WiFi 模式选择（choice 在 m 包下解析脆弱），回填再收敛一次
+          grep -qE '^CONFIG_MTK_WIFI_MODE_AP=[ym]$' .config \
+            || echo 'CONFIG_MTK_WIFI_MODE_AP=m' >> .config
+          grep -qE '^CONFIG_MTK_MT_AP_SUPPORT=[ym]$' .config \
+            || echo 'CONFIG_MTK_MT_AP_SUPPORT=m' >> .config
+          make defconfig > /dev/null
+          # 终检：这两个符号决定 mt_wifi 模块是否真的进 obj-m，缺失必须立刻失败
+          grep -qE '^CONFIG_MTK_MT_AP_SUPPORT=[ym]$' .config \
+            || { echo "::error::CONFIG_MTK_MT_AP_SUPPORT 未选中，mt_wifi 将空编译出 ko 缺失"; exit 1; }
 
           # 主题与默认语言 uci-defaults（argon + zh_cn 强制）
           echo argon > "$GITHUB_WORKSPACE/.theme"
