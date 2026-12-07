@@ -349,8 +349,8 @@ jobs:
             echo "- 界面：argon 主题 + iStore 市场 + 全量简体中文（luci.main.lang=zh_cn）"
             echo "- 默认 IP：192.168.1.1 / root / 密码为空"
             echo ""
-            echo "> ⚠️ 刷机前提：U-Boot 必须是 hanwckf/bl-mt798x 的 mt7981_honor_fur-602，"
-            echo "> 且 mtd 布局为 **expand(114m)**（默认 default 只有 64MiB UBI）。"
+            echo "> ⚠️ **刷机前提（必读）**：U-Boot 必须是 hanwckf/bl-mt798x 的 **mt7981_honor_fur-602**，"
+            echo "> 且 mtd 布局必须选 **expand(114m)**；默认 64MiB UBI 布局刷了会起不来。"
             echo "> WiFi 若异常，先确认 Factory 分区 0x24/0x2a 处 MAC 合法。"
             echo ""
             echo "### 文件列表"; ls out
