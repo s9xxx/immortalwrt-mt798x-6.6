@@ -232,7 +232,7 @@ cmd_wifi() {
 #   - 国码 CN + 802.11d 国码广播（部分驱动据此放开功率上限）
 #   - 5G/6G 开 160MHz（HE160）；2.4G 最高 HE40 —— 给 2.4G 强塞 HE160 会让 radio 起不来
 #   - 802.11k/v/r 快速漫游、HE SU beamformee、关掉 disassoc_low_ack 的伪断连
-[ -f /etc/config/wireless ] || exit 0
+[ -f /etc/config/wireless ] || { echo "wifi-boost: 警告 - /etc/config/wireless 不存在（缺 wifi-scripts？无线不会显示）"; exit 0; }
 
 for r in $(uci -q show wireless | sed -n 's/^wireless\.\(radio[0-9]\+\)=.*/\1/p'); do
   band=$(uci -q get wireless.$r.band)
