@@ -62,9 +62,14 @@ jobs:
         # 但保留当前分支的 .github/ 注入脚本（inject/vendor）。
         run: |
           set -e
-          BASE=5f78e5c4a4ae
+          BASE=5f78e5c4a4ae1231959d4a80f0199da84ad54a48
           echo ">>> 源码树锁定到 6.6.95 基线 $BASE"
-          git fetch --depth 1 origin "$BASE"
+          # fetch-depth: 0 已拉全量历史，commit 通常已在本地；仅当缺失时才按完整 SHA 补拉
+          git cat-file -e "$BASE^{commit}" 2>/dev/null \
+            || { git fetch --depth 1 origin "$BASE" \
+                 || git fetch origin "$BASE"; }
+          git cat-file -e "$BASE^{commit}" 2>/dev/null \
+            || { echo "::error::本地仓库缺少 6.6.95 基线 commit $BASE"; exit 1; }
           # 备份本分支的注入脚本（老 commit 里没有）
           rm -rf /tmp/gh-scripts && cp -a .github /tmp/gh-scripts
           git checkout -f "$BASE"
