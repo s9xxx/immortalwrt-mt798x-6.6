@@ -52,7 +52,34 @@ jobs:
       - name: 检出源码
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+
+      - name: 锁定 6.6.95 已验证内核基线（闭源 mt_wifi 兼容）
+        # TimouL/bbb0bbb0bbb 的 honor_fur-602-k6.6 release 在内核 6.6.95
+        # (源码 r33480-0be8d7699a) 上实机出包验证通过；仓库主线已 bump 到
+        # 6.6.133，闭源 mt_wifi 7.6.6.1 在新内核 API 下会出现
+        # "mt_wifi.ko is missing"。这里把源码树回退到 6.6.95 commit，
+        # 但保留当前分支的 .github/ 注入脚本（inject/vendor）。
+        run: |
+          set -e
+          BASE=5f78e5c4a4ae
+          echo ">>> 源码树锁定到 6.6.95 基线 $BASE"
+          git fetch --depth 1 origin "$BASE"
+          # 备份本分支的注入脚本（老 commit 里没有）
+          rm -rf /tmp/gh-scripts && cp -a .github /tmp/gh-scripts
+          git checkout -f "$BASE"
+          # 恢复注入脚本
+          rm -rf .github && cp -a /tmp/gh-scripts .github
+          # 硬校验：内核必须是 6.6.95
+          grep -q 'LINUX_VERSION-6.6 = .95' include/kernel-6.6 \
+            || { echo "::error::内核未锁定到 6.6.95"; exit 1; }
+          grep -q 'LINUX_KERNEL_HASH-6.6.95' include/kernel-6.6 \
+            || { echo "::error::内核 hash 不匹配 6.6.95"; exit 1; }
+          test -f .github/scripts/inject-fur602.py \
+            || { echo "::error::注入脚本丢失"; exit 1; }
+          test -d package/mtk/drivers/mt_wifi \
+            || { echo "::error::6.6.95 基线缺闭源 mt_wifi 驱动"; exit 1; }
+          echo "✔ 源码树 = 6.6.95 + 本分支注入脚本"
 
       - name: 释放磁盘空间并加大 swap
         uses: coder-xiaomo/free-disk-space@main
@@ -157,6 +184,7 @@ jobs:
           CONFIG_TARGET_mediatek=y
           CONFIG_TARGET_mediatek_filogic=y
           CONFIG_TARGET_mediatek_filogic_DEVICE_honor_fur-602=y
+          CONFIG_TARGET_PER_DEVICE_ROOTFS=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
           # ---- 闭源 MTK WiFi 栈（不可混入开源 mt76）----
@@ -166,6 +194,8 @@ jobs:
           # 未定义（modpost: undefined symbol），编译必挂。两个符号必须同时开。
           CONFIG_MTK_CONNINFRA_APSOC=y
           CONFIG_MTK_CONNINFRA_APSOC_MT7981=y
+          CONFIG_CONNINFRA_AUTO_UP=y
+          CONFIG_CONNINFRA_EMI_SUPPORT=y
           CONFIG_MTK_MT_WIFI=m
           CONFIG_MTK_MT_WIFI_PATH="mt_wifi"
           CONFIG_MTK_FIRST_IF_EEPROM_FLASH=y
@@ -217,7 +247,7 @@ jobs:
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_honor_fur-602=y$' .config \
             || { echo "::error::FUR-602 设备未被选中"; exit 1; }
           # WiFi：闭源栈必选
-          for p in kmod-mt_wifi kmod-mediatek_hnat kmod-warp mtwifi-cfg luci-app-mtwifi-cfg; do
+          for p in kmod-conninfra kmod-mt_wifi kmod-mediatek_hnat kmod-warp mtwifi-cfg luci-app-mtwifi-cfg; do
             grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
               || { echo "::error::闭源 WiFi 组件 ${p} 未选中（WiFi 会不可用）"; exit 1; }
           done
