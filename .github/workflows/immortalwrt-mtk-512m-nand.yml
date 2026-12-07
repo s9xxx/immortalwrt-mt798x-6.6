@@ -231,6 +231,14 @@ jobs:
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
           CONFIG_PACKAGE_kmod-mt7915e=y
+          # 24.10 的 /etc/config/wireless 由 wifi-scripts 生成（netifd hotplug 探测无线设备），
+          # luci meta 不含它。缺它则驱动/hostapd 都在但网络页面看不到无线，
+          # 99-wifi-boost 也会因找不到 /etc/config/wireless 静默退出。
+          CONFIG_PACKAGE_wifi-scripts=y
+          CONFIG_PACKAGE_ucode-mod-nl80211=y
+          CONFIG_PACKAGE_ucode-mod-rtnl=y
+          CONFIG_PACKAGE_ucode-mod-ubus=y
+          CONFIG_PACKAGE_ucode-mod-uci=y
           CONFIG_PACKAGE_kmod-mt7981-firmware=y
           CONFIG_PACKAGE_mt7981-wo-firmware=y
           CONFIG_PACKAGE_wpad-openssl=y
@@ -274,6 +282,12 @@ jobs:
             || { echo "::error::luci-i18n-base-zh-cn 未生效（界面不会是中文）"; exit 1; }
           echo "✔ 中文语言包 $n 个；主题 $theme；iStore 已选入"
           grep -E "CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7981-firmware|mt7981-wo-firmware|wpad-openssl)=" .config
+          # 无线硬断言：wifi-scripts 负责生成 /etc/config/wireless，缺它网络页面无无线
+          for p in wifi-scripts ucode-mod-nl80211 ucode-mod-rtnl wpad-openssl kmod-mt7915e; do
+            grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
+              || { echo "::error::${p} 未生效（网络页面会没有无线）"; exit 1; }
+          done
+          echo "✔ wifi-scripts + ucode 无线依赖链已选入"
           grep -q "CONFIG_SIGNED_PACKAGES is not set" .config \
             || { echo "::error::包索引签名未关闭，package/index 会因缺 usign 失败"; exit 1; }
 
