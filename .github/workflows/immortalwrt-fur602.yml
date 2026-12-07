@@ -217,7 +217,7 @@ jobs:
           done
           n=$(grep -cE '^CONFIG_PACKAGE_luci-i18n-.+-zh-cn=y$' .config || true)
           [ "$n" -ge 3 ] || { echo "::error::简体中文语言包数量异常：$n"; exit 1; }
-          grep -q '^CONFIG_SIGNED_PACKAGES is not set' .config \
+          grep -qE '^#? ?CONFIG_SIGNED_PACKAGES is not set' .config \
             || { echo "::error::包索引签名未关闭，package/index 会因缺 usign 失败"; exit 1; }
           echo "✔ 中文语言包 $n 个；主题 argon；iStore 已选入；闭源 WiFi 栈完整"
 
