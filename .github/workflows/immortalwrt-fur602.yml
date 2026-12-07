@@ -203,13 +203,18 @@ jobs:
           set -e
           D=package/mtk/drivers/mt_wifi
 
-          # (1) ap_ioctl.c 补 rtmp.h（struct wifi_dev / CHANNEL_CTRL / PRTMP_ADAPTER 完整定义在此）
+          # (1) ap_ioctl.c 恢复 rt_config.h 伞形头文件：RTMP_MODULE_OS 模式下
+          # 单独补 rtmp.h 会带进 spectrum_def.h -> RALINK_TIMER_STRUCT 未定义、
+          # ap_repeater.h -> REPEATER_CLIENT_ENTRY 未定义等一串错误；
+          # 基线里被注释掉的 rt_config.h 才按正确顺序引入 rtmp_timer.h / rtmp.h /
+          # ap.h / ap_repeater.h / igmp_snoop.h 等完整 AP 类型链。
           F="$D/src/mt_wifi/os/linux/ap_ioctl.c"
-          grep -q '#include "rtmp.h"' "$F" \
-            || sed -i '/#include "rtmp_comm.h"/a #include "rtmp.h"' "$F"
-          grep -q '#include "rtmp.h"' "$F" \
-            || { echo "::error::ap_ioctl.c 补 rtmp.h 失败"; exit 1; }
-          echo ">>> ap_ioctl.c 已补 #include rtmp.h"
+          sed -i 's|^/\*#include "rt_config.h" \*/|#include "rt_config.h"|' "$F"
+          # 若历史上已注入过 rtmp.h，去掉避免与 rt_config.h 里的重复引入
+          sed -i '/^#include "rtmp.h"$/d' "$F"
+          grep -q '^#include "rt_config.h"' "$F" \
+            || { echo "::error::ap_ioctl.c 未恢复 rt_config.h"; exit 1; }
+          echo ">>> ap_ioctl.c 已恢复 #include rt_config.h（AP 类型链完整）"
 
           # (2) 回退补丁 014 的 ap_ioctl.c (SIOCGIWRANGE) hunk，保留 ap_cfg.c countrycode hunk
           P="$D/patches/014-fix-iwrange.patch"
