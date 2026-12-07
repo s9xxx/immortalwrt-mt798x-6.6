@@ -146,6 +146,10 @@ jobs:
           CONFIG_CCACHE=y
           # ---- 闭源 MTK WiFi 栈（不可混入开源 mt76）----
           CONFIG_MTK_CHIP_MT7981=y
+          # conninfra 的芯片选择嵌在 if MTK_CONNINFRA_APSOC 内，总开关不开则
+          # MT7981 子选项被 defconfig 丢弃，KCONFIG_FLAGS 为空 → apconninfra_of_ids
+          # 未定义（modpost: undefined symbol），编译必挂。两个符号必须同时开。
+          CONFIG_MTK_CONNINFRA_APSOC=y
           CONFIG_MTK_CONNINFRA_APSOC_MT7981=y
           CONFIG_MTK_MT_WIFI=m
           CONFIG_MTK_MT_WIFI_PATH="mt_wifi"
@@ -204,6 +208,12 @@ jobs:
           done
           grep -q '^CONFIG_MTK_RT_FIRST_IF_RF_OFFSET=0xc0000$' .config \
             || { echo "::warning::RF_OFFSET 未按参考值 0xc0000 选中"; }
+          # conninfra：APSOC 总开关 + MT7981 芯片必须同时在位，否则 KCONFIG_FLAGS
+          # 为空 → apconninfra_of_ids 未定义 → modpost 失败（编译阶段才暴露）
+          for p in CONFIG_MTK_CONNINFRA_APSOC CONFIG_MTK_CONNINFRA_APSOC_MT7981; do
+            grep -q "^${p}=y$" .config \
+              || { echo "::error::conninfra 芯片配置 ${p} 未生效（apconninfra_of_ids 会 undefined）"; exit 1; }
+          done
           # 严禁开源 mt76（与闭源驱动冲突）
           if grep -qE '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7981-firmware|mt7981-wo-firmware|kmod-mt76[^=]*)=y$' .config; then
             echo "::error::.config 混入开源 mt76 包，与闭源 mt_wifi 冲突，WiFi 会失效"
