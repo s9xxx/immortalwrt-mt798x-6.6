@@ -1,0 +1,361 @@
+#=====================================================================================
+# ImmortalWrt 24.10-6.6 (openwrt-24.10-6.6) — HONOR FUR-602 / FUR-603
+#=====================================================================================
+# 机型：荣耀 FUR-602 / FUR-603（联通定制 XU50/XT50/XC50）
+#   SoC MT7981B (Filogic 820) · 256MiB RAM · 128MiB SPI-NAND (NMBM)
+#   MT7531 DSA · 1x WAN + 3x LAN · WiFi 6 AX3000 (2.4G MT7981 + 5G MT7976CN)
+#
+# WiFi（关键）：本树使用 MTK 闭源 kmod-mt_wifi（7.6.6.1）+ WARP v2 + HNAT，
+#   eeprom 由 defconfig 的 RF_OFFSET=0xc0000 直接读 Factory 分区，
+#   与已实机出包的 padavanonly/6.6-padavanonly 方案一致。
+#   严禁混入开源 kmod-mt7915e / kmod-mt7981-firmware / mt7981-wo-firmware，
+#   两者会抢同一个 wifi 节点导致开机无线完全不可用 —— 本 workflow 多处断言拦截。
+#
+# 界面：iStore 市场 + 全量简体中文（luci.main.lang=zh_cn 强制）+ argon 主题
+#   统一复用 .github/scripts/vendor.sh，与其他 workflow 保持一致。
+#
+# 定时：每周三 08:00 北京时间 = UTC 00:00 周三（cron '0 0 * * 3'）
+#=====================================================================================
+name: ImmortalWrt 24.10 · HONOR FUR-602 (6.6 闭源 WiFi)
+
+on:
+  schedule:
+    - cron: '0 0 * * 3'          # 北京时间每周三 08:00
+  workflow_dispatch:
+    inputs:
+      make_release:
+        description: '编译完成后发布 Release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 1500M
+  CCACHE_COMPRESS: 'true'
+  CCACHE_NOHASHDIR: 'true'
+  THEME: argon
+
+jobs:
+  build:
+    name: 🏗️ HONOR FUR-602 / FUR-603 (MT7981B 128M)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 释放磁盘空间并加大 swap
+        uses: coder-xiaomo/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: 安装编译依赖
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget dwarves \
+            llvm python3-pyelftools libpython3-dev aria2 jq ccache rename \
+            libelf-dev device-tree-compiler libgmp3-dev libmpc-dev pahole libdw-dev zstd
+          sudo timedatectl set-timezone "Asia/Shanghai"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
+
+      - name: 恢复 ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-fur602-${{ github.run_id }}
+          restore-keys: |
+            ccache-fur602-
+            ccache-mediatek-filogic-
+
+      - name: 注入 FUR-602 设备适配（DTS / filogic.mk / 02_network）
+        run: |
+          set -e
+          python3 .github/scripts/inject-fur602.py "$GITHUB_WORKSPACE"
+          # 硬校验：设备定义、DTS、接口/MAC 注入全部到位
+          grep -q 'define Device/honor_fur-602' target/linux/mediatek/image/filogic.mk \
+            || { echo "::error::filogic.mk 缺少 honor_fur-602"; exit 1; }
+          test -f target/linux/mediatek/dts/mt7981b-honor-fur-602.dts \
+            || { echo "::error::缺少 FUR-602 DTS"; exit 1; }
+          grep -q 'honor,fur-602' target/linux/mediatek/filogic/base-files/etc/board.d/02_network \
+            || { echo "::error::02_network 未注入 FUR-602"; exit 1; }
+          echo "✔ FUR-602 设备适配注入完成"
+
+      - name: 更新 feeds + iStore 市场
+        run: |
+          V="$GITHUB_WORKSPACE/.github/scripts/vendor.sh"
+          bash "$V" feed
+          for i in 1 2 3; do
+            if ./scripts/feeds update -a && ./scripts/feeds install -a; then
+              echo ">>> feeds 完成"
+              break
+            fi
+            echo ">>> 第 $i 次 feeds 失败，20 秒后重试"
+            rm -rf feeds
+            sleep 20
+            [ "$i" = "3" ] && exit 1
+          done
+          bash "$V" store
+
+      - name: 校验闭源 WiFi 驱动可用性
+        run: |
+          set -e
+          # 驱动源码、配置符号、依赖包三者都必须存在，否则 WiFi 会静默消失
+          test -f package/mtk/drivers/mt_wifi/Makefile \
+            || { echo "::error::缺少闭源 mt_wifi 驱动源码"; exit 1; }
+          grep -q 'KernelPackage/mt_wifi' package/mtk/drivers/mt_wifi/Makefile \
+            || { echo "::error::mt_wifi Makefile 无 KernelPackage/mt_wifi"; exit 1; }
+          grep -q 'kmod-mediatek_hnat' package/mtk/drivers/mt_wifi/Makefile \
+            || { echo "::warning::mt_wifi 依赖里没有 kmod-mediatek_hnat，HNAT 卸载可能不可用"; }
+          # HNAT 内核符号必须打开（闭源驱动的依赖）
+          grep -qE '^CONFIG_NET_MEDIATEK_HNAT=y' target/linux/mediatek/filogic/config-6.6 \
+            || echo "::warning::config-6.6 未默认打开 NET_MEDIATEK_HNAT，依赖链由 kconfig 解析"
+          echo "✔ 闭源 mt_wifi 驱动源码与依赖就绪"
+
+      - name: 生成 .config（闭源 WiFi + iStore + 强制中文 + argon）
+        run: |
+          set -e
+          V="$GITHUB_WORKSPACE/.github/scripts/vendor.sh"
+
+          : > .config
+          cat >> .config <<'CFG'
+          CONFIG_TARGET_mediatek=y
+          CONFIG_TARGET_mediatek_filogic=y
+          CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_honor_fur-602=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          # ---- 闭源 MTK WiFi 栈（不可混入开源 mt76）----
+          CONFIG_MTK_CHIP_MT7981=y
+          CONFIG_MTK_CONNINFRA_APSOC_MT7981=y
+          CONFIG_MTK_MT_WIFI=m
+          CONFIG_MTK_MT_WIFI_PATH="mt_wifi"
+          CONFIG_MTK_FIRST_IF_EEPROM_FLASH=y
+          CONFIG_MTK_FIRST_IF_MT7981=y
+          CONFIG_MTK_RT_FIRST_CARD_EEPROM="flash"
+          CONFIG_MTK_RT_FIRST_IF_RF_OFFSET=0xc0000
+          CONFIG_MTK_SECOND_IF_NONE=y
+          CONFIG_MTK_THIRD_IF_NONE=y
+          CONFIG_MTK_WIFI_DRIVER=y
+          CONFIG_MTK_WIFI_BASIC_FUNC=y
+          CONFIG_MTK_WARP_V2=y
+          CONFIG_MTK_WHNAT_SUPPORT=m
+          CONFIG_MTK_SUPPORT_OPENWRT=y
+          CONFIG_PACKAGE_kmod-mt_wifi=y
+          CONFIG_PACKAGE_kmod-mediatek_hnat=y
+          CONFIG_PACKAGE_kmod-warp=y
+          CONFIG_PACKAGE_mtwifi-cfg=y
+          CONFIG_PACKAGE_luci-app-mtwifi-cfg=y
+          CONFIG_PACKAGE_wifi-dats=y
+          CONFIG_PACKAGE_wifi-scripts=y
+          CONFIG_WARP_CHIPSET="mt7981"
+          CONFIG_WARP_VERSION=2
+          CONFIG_first_card_name="MT7981"
+          # ---- LuCI / iStore / 中文 / argon ----
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-compat=y
+          # SSL 后端统一 OpenSSL（filogic 默认 wpad-openssl + wget-ssl 都走 OpenSSL；
+          # 混用 luci-ssl(mbedtls) 会导致 libustream 文件冲突 Error 255）
+          CONFIG_PACKAGE_luci-ssl-openssl=y
+          CONFIG_LUCI_LANG_zh_Hans=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_PACKAGE_luci-app-store=y
+          CONFIG_PACKAGE_luci-theme-argon=y
+          # ---- 通用 ----
+          # CONFIG_SIGNED_PACKAGES is not set
+          # CONFIG_SIGNATURE_CHECK is not set
+          CFG
+
+          bash "$V" collections
+          bash "$V" config .config
+          make defconfig > /dev/null
+
+          # 主题与默认语言 uci-defaults（argon + zh_cn 强制）
+          echo argon > "$GITHUB_WORKSPACE/.theme"
+          bash "$V" uci-defaults
+
+          echo "===== 配置校验 ====="
+          # 设备
+          grep -q '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_honor_fur-602=y$' .config \
+            || { echo "::error::FUR-602 设备未被选中"; exit 1; }
+          # WiFi：闭源栈必选
+          for p in kmod-mt_wifi kmod-mediatek_hnat kmod-warp mtwifi-cfg luci-app-mtwifi-cfg; do
+            grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
+              || { echo "::error::闭源 WiFi 组件 ${p} 未选中（WiFi 会不可用）"; exit 1; }
+          done
+          grep -q '^CONFIG_MTK_RT_FIRST_IF_RF_OFFSET=0xc0000$' .config \
+            || { echo "::warning::RF_OFFSET 未按参考值 0xc0000 选中"; }
+          # 严禁开源 mt76（与闭源驱动冲突）
+          if grep -qE '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7981-firmware|mt7981-wo-firmware|kmod-mt76[^=]*)=y$' .config; then
+            echo "::error::.config 混入开源 mt76 包，与闭源 mt_wifi 冲突，WiFi 会失效"
+            grep -E '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7981-firmware|mt7981-wo-firmware|kmod-mt76)' .config
+            exit 1
+          fi
+          # 主题 / 中文 / iStore
+          for p in luci-app-store luci-i18n-base-zh-cn luci-theme-argon; do
+            grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
+              || { echo "::error::${p} 未生效"; exit 1; }
+          done
+          n=$(grep -cE '^CONFIG_PACKAGE_luci-i18n-.+-zh-cn=y$' .config || true)
+          [ "$n" -ge 3 ] || { echo "::error::简体中文语言包数量异常：$n"; exit 1; }
+          grep -q '^CONFIG_SIGNED_PACKAGES is not set' .config \
+            || { echo "::error::包索引签名未关闭，package/index 会因缺 usign 失败"; exit 1; }
+          echo "✔ 中文语言包 $n 个；主题 argon；iStore 已选入；闭源 WiFi 栈完整"
+
+      - name: 下载源码包
+        run: |
+          for i in 1 2 3; do
+            if make -j8 download < /dev/null; then
+              echo ">>> 下载完成"
+              break
+            fi
+            echo ">>> 第 $i 次下载有失败项，重试"
+            sleep 15
+          done
+          make -j1 download < /dev/null 2>&1 | tail -20 || true
+
+      - name: 编译固件
+        run: |
+          export CCACHE_DIR CCACHE_MAXSIZE CCACHE_COMPRESS CCACHE_NOHASHDIR
+          mkdir -p "$CCACHE_DIR"
+          ccache -s 2>/dev/null || true
+          set -o pipefail
+          echo ">>> 并行编译 make -j$(nproc)"
+          if make -j"$(nproc)" 2>&1 | tee build.log; then
+            echo ">>> ✅ 编译成功"
+          else
+            echo "::warning::并行编译失败，改用单线程 V=s 复现真实错误"
+            make -j1 V=s 2>&1 | tee -a error.log || true
+            echo "===== error.log 尾部 150 行 ====="
+            tail -150 error.log || true
+            detail=$(grep -E 'error:|Error [0-9]+|\*\*\* \[' error.log | tail -12 \
+                     | sed -e 's/%/%25/g' -e 's/\r//g' -e 's/$/%0A/' | tr -d '\n')
+            [ -n "$detail" ] || detail=$(tail -12 error.log | sed -e 's/%/%25/g' -e 's/\r//g' -e 's/$/%0A/' | tr -d '\n')
+            echo "::error title=真实报错::${detail}"
+            exit 1
+          fi
+          ccache -s 2>/dev/null || true
+
+      - name: 上传编译日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-fur602
+          path: |
+            build.log
+            error.log
+            .config
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: 收集并校验产物
+        run: |
+          set -e
+          B=bin/targets/mediatek/filogic
+          mkdir -p out
+          ls -lh "$B" | head -40
+          cp -f "$B"/*honor_fur-602*squashfs-sysupgrade* out/ 2>/dev/null || true
+          cp -f "$B"/*honor_fur-602*squashfs-factory*    out/ 2>/dev/null || true
+          cp -f "$B"/*honor_fur-602*initramfs*           out/ 2>/dev/null || true
+          ls out/*honor_fur-602*sysupgrade* >/dev/null 2>&1 \
+            || { echo "::error::honor_fur-602 没有产出 sysupgrade 固件"; exit 1; }
+          # 安全护栏：绝不发布引导工件
+          if ls out/ | grep -E 'preloader|bl31-uboot|gpt\.bin'; then
+            echo "::error::产物里出现引导工件，已中止发布"
+            exit 1
+          fi
+          cp -f "$B"/sha256sums "$B"/profiles.json out/ 2>/dev/null || true
+          n=$(ls out | wc -l)
+          echo ">>> 共 $n 个文件"; ls -lh out
+          {
+            echo "## 🏗️ HONOR FUR-602 编译完成"
+            echo "| 文件 | 大小 |"
+            echo "|---|---|"
+            ls -lh out | tail -n +2 | awk '{printf "| %s | %s |\n", $9, $5}'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 核对镜像内包清单（WiFi / 主题 / iStore / 中文）
+        run: |
+          mf=$(find bin/targets -maxdepth 3 -name '*.manifest' | head -1)
+          if [ -z "$mf" ]; then
+            echo "::warning::没找到 .manifest，跳过包清单核对"
+            exit 0
+          fi
+          echo "===== $mf 包清单核对 ====="
+          # WiFi：闭源驱动必须真的进了镜像
+          if grep -q '^kmod-mt_wifi ' "$mf"; then
+            echo "✔ 闭源 mt_wifi 已进镜像"
+          else
+            echo "::error::镜像里没有 kmod-mt_wifi —— WiFi 不可用！"
+          fi
+          grep -q '^kmod-mediatek_hnat ' "$mf" && echo "✔ HNAT 已进镜像" || echo "::warning::HNAT 未在清单"
+          # 严禁开源 mt76
+          if grep -qE '^kmod-mt7915e |^kmod-mt7981-firmware |^mt7981-wo-firmware ' "$mf"; then
+            echo "::error::镜像混入开源 mt76，与闭源驱动冲突"
+          fi
+          grep -q '^luci-theme-argon ' "$mf" && echo "✔ argon 主题已进镜像" \
+            || echo "::error::argon 主题没进镜像"
+          grep -q '^luci-app-store ' "$mf" && echo "✔ iStore 已进镜像" \
+            || echo "::warning::iStore 没进镜像"
+          n_zh=$(grep -c '^luci-i18n-.*-zh-cn ' "$mf" || true)
+          echo "简体中文语言包: $n_zh 个"
+          [ "$n_zh" -ge 5 ] || echo "::warning::中文语言包偏少（$n_zh）"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-fur602
+          path: out/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: 发布 Release
+        if: ${{ github.event_name == 'schedule' || inputs.make_release != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          TAG="immortalwrt-fur602-$(TZ=Asia/Shanghai date +%Y%m%d)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            OLD="$TAG"; TAG="${TAG}-r${GITHUB_RUN_NUMBER}"
+            echo "::warning::${OLD} 已存在（历史保留），本次使用 ${TAG}"
+          fi
+          {
+            echo "### ImmortalWrt 24.10-6.6 · HONOR FUR-602 / FUR-603"
+            echo "- 编译时间：$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S') (UTC+8)"
+            echo "- 触发方式：${{ github.event_name }} · 提交 ${{ github.sha }}"
+            echo "- **WiFi**：MTK 闭源 kmod-mt_wifi 7.6.6.1 + WARP v2 + HNAT，eeprom RF_OFFSET=0xc0000（已实机验证方案）"
+            echo "- 界面：argon 主题 + iStore 市场 + 全量简体中文（luci.main.lang=zh_cn）"
+            echo "- 默认 IP：192.168.1.1 / root / 密码为空"
+            echo ""
+            echo "> ⚠️ 刷机前提：U-Boot 必须是 hanwckf/bl-mt798x 的 mt7981_honor_fur-602，"
+            echo "> 且 mtd 布局为 **expand(114m)**（默认 default 只有 64MiB UBI）。"
+            echo "> WiFi 若异常，先确认 Factory 分区 0x24/0x2a 处 MAC 合法。"
+            echo ""
+            echo "### 文件列表"; ls out
+          } > notes.md
+          gh release create "$TAG" out/* \
+            --title "ImmortalWrt 24.10 FUR-602 ($(TZ=Asia/Shanghai date +%Y-%m-%d))" \
+            --notes-file notes.md
+          echo ">>> 已发布: $TAG"
