@@ -141,7 +141,7 @@ jobs:
           cat >> .config <<'CFG'
           CONFIG_TARGET_mediatek=y
           CONFIG_TARGET_mediatek_filogic=y
-          CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_honor_fur-602=y
+          CONFIG_TARGET_mediatek_filogic_DEVICE_honor_fur-602=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
           # ---- 闭源 MTK WiFi 栈（不可混入开源 mt76）----
@@ -195,7 +195,7 @@ jobs:
 
           echo "===== 配置校验 ====="
           # 设备
-          grep -q '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_honor_fur-602=y$' .config \
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_honor_fur-602=y$' .config \
             || { echo "::error::FUR-602 设备未被选中"; exit 1; }
           # WiFi：闭源栈必选
           for p in kmod-mt_wifi kmod-mediatek_hnat kmod-warp mtwifi-cfg luci-app-mtwifi-cfg; do
