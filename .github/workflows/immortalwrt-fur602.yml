@@ -148,6 +148,18 @@ jobs:
           else
             python3 .github/scripts/inject-fur602.py "$GITHUB_WORKSPACE"
           fi
+          # 修复 SDK 导入时被注释掉的头文件（run 47837227938 根因）：
+          # ap_ioctl.c 第 28 行 "/*#include "rt_config.h" */" 被上游注释，导致
+          # struct wifi_dev(rtmp.h:2411)、mtwf_dbg_prt(dbg_ctrl.h:206)、
+          # wlan_operate_get_ch_band/hc_get_channel_ctrl/RTMP_MapChannelID2KHZ/
+          # wdev_down_exec_ioctl 等声明全部不可见，ap_ioctl.o 任何配置都编不过。
+          # 恢复标准 SDK include（与编译通过的 ap_cfg.c 同模式）。
+          AIOC=package/mtk/drivers/mt_wifi/src/mt_wifi/os/linux/ap_ioctl.c
+          if grep -q '/\*#include "rt_config.h" \*/' "$AIOC"; then
+            sed -i 's|/\*#include "rt_config.h" \*/|#include "rt_config.h"\n#include "wlan_config/config_internal.h"\n#include "hdev/hdev_basic.h"|' "$AIOC"
+            echo ">>> 已修复 ap_ioctl.c 缺失的 include"
+            grep -c '#include "rt_config.h"' "$AIOC"
+          fi
           # 硬校验：设备定义、DTS、接口/MAC 注入全部到位
           grep -q 'define Device/honor_fur-602' target/linux/mediatek/image/filogic.mk \
             || { echo "::error::filogic.mk 缺少 honor_fur-602"; exit 1; }
@@ -187,52 +199,6 @@ jobs:
           grep -qE '^CONFIG_NET_MEDIATEK_HNAT=y' target/linux/mediatek/filogic/config-6.6 \
             || echo "::warning::config-6.6 未默认打开 NET_MEDIATEK_HNAT，依赖链由 kconfig 解析"
           echo "✔ 闭源 mt_wifi 驱动源码与依赖就绪"
-
-      - name: 修复 mt_wifi AP 模式编译（老基线 6.6.95 补丁适配）
-        # 基线 0be8d769 的闭源 mt_wifi 在 CONFIG_MT_AP_SUPPORT 打开后暴露三类编译错误：
-        #  (1) os/linux/ap_ioctl.c 只 #include rtmp_comm.h，struct wifi_dev / CHANNEL_CTRL /
-        #      PRTMP_ADAPTER 只有前置声明 -> undefined type / unknown type name
-        #  (2) patches/014-fix-iwrange.patch 的 SIOCGIWRANGE 用了 STA 侧函数
-        #      hc_get_channel_ctrl / wlan_operate_get_ch_band / RTMP_MapChannelID2KHZ，
-        #      AP 编译单元不可见 -> implicit declaration
-        #  (3) src/mt_wifi_ap/Makefile 无条件 -DDBG_ENHANCE，但 MTWF_DBG 走的
-        #      mtwf_dbg_prt 在本编译单元无声明 -> implicit declaration
-        # 最小 withdraw 式修复：补 include + 回退 014 的 iwrange hunk + 关 DBG_ENHANCE。
-        # 不引入新符号，不影响 AP/WiFi 连接与发射功率，仅损失 iwrange 详情与增强日志前缀。
-        run: |
-          set -e
-          D=package/mtk/drivers/mt_wifi
-
-          # (1) ap_ioctl.c 恢复 rt_config.h 伞形头文件：RTMP_MODULE_OS 模式下
-          # 单独补 rtmp.h 会带进 spectrum_def.h -> RALINK_TIMER_STRUCT 未定义、
-          # ap_repeater.h -> REPEATER_CLIENT_ENTRY 未定义等一串错误；
-          # 基线里被注释掉的 rt_config.h 才按正确顺序引入 rtmp_timer.h / rtmp.h /
-          # ap.h / ap_repeater.h / igmp_snoop.h 等完整 AP 类型链。
-          F="$D/src/mt_wifi/os/linux/ap_ioctl.c"
-          sed -i 's|^/\*#include "rt_config.h" \*/|#include "rt_config.h"|' "$F"
-          # 若历史上已注入过 rtmp.h，去掉避免与 rt_config.h 里的重复引入
-          sed -i '/^#include "rtmp.h"$/d' "$F"
-          grep -q '^#include "rt_config.h"' "$F" \
-            || { echo "::error::ap_ioctl.c 未恢复 rt_config.h"; exit 1; }
-          echo ">>> ap_ioctl.c 已恢复 #include rt_config.h（AP 类型链完整）"
-
-          # (2) 回退补丁 014 的 ap_ioctl.c (SIOCGIWRANGE) hunk，保留 ap_cfg.c countrycode hunk
-          P="$D/patches/014-fix-iwrange.patch"
-          if grep -q 'CHANNEL_CTRL \*pChCtrl' "$P"; then
-            python3 "$GITHUB_WORKSPACE/.github/scripts/strip-iwrange-hunk.py" "$P"
-          fi
-          grep -q 'CHANNEL_CTRL \*pChCtrl' "$P" \
-            && { echo "::error::补丁 014 的 iwrange hunk 未清除"; exit 1; } || true
-          echo ">>> 补丁 014 的 SIOCGIWRANGE hunk 已回退（保留 countrycode 修复）"
-
-          # (3) 关闭无条件 DBG_ENHANCE（MTWF_DBG 改走 MTWF_PRINT，规避 mtwf_dbg_prt 未声明）
-          M="$D/src/mt_wifi_ap/Makefile"
-          sed -i 's|^EXTRA_CFLAGS += -DDBG_ENHANCE$|#EXTRA_CFLAGS += -DDBG_ENHANCE # fur602: mtwf_dbg_prt 未声明|' "$M"
-          grep -q '^EXTRA_CFLAGS += -DDBG_ENHANCE$' "$M" \
-            && { echo "::error::DBG_ENHANCE 未关闭"; exit 1; } || true
-          echo ">>> DBG_ENHANCE 已关闭，MTWF_DBG 走 MTWF_PRINT 分支"
-
-          echo "✔ mt_wifi AP 编译修复完成（补 include + 回退 iwrange hunk + 关 DBG_ENHANCE）"
 
       - name: 生成 .config（闭源 WiFi + iStore + 强制中文 + argon）
         run: |
