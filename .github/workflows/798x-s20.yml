@@ -346,6 +346,50 @@ jobs:
           [ -z "$miss" ] || { echo "::error::以下机型缺 sysupgrade 产物：$miss"; exit 1; }
           (cd out && sha256sum ./* > sha256sums.txt)
 
+
+      - name: 核对镜像内包清单（主题 / iStore / 中文 / WiFi 驱动）
+        run: |
+          MF=""
+          for _m in bin/targets/mediatek/filogic/*.manifest; do
+            [ -f "$_m" ] && { MF="$_m"; break; }
+          done
+          if [ -z "$MF" ]; then
+            echo "::error::找不到 .manifest，无法核对镜像内真实包清单"
+            exit 1
+          fi
+          theme=$(cat .theme 2>/dev/null || echo argon)
+          echo "===== $MF 包清单核对（期望主题 $theme）====="
+          grep -E '^luci-theme-' "$MF" || echo "（清单里没有任何 luci-theme-*）"
+          fail=0
+          if grep -q "^luci-theme-$theme " "$MF"; then
+            echo "  [ok] 默认主题 $theme 已进镜像"
+          else
+            echo "::error::默认主题 $theme 没进镜像"; fail=1
+          fi
+          if grep -q '^luci-app-store ' "$MF"; then
+            echo "  [ok] iStore 市场已进镜像"
+          else
+            echo "::error::iStore 市场没进镜像"; fail=1
+          fi
+          n_zh=$(grep -c '^luci-i18n-.*-zh-cn ' "$MF" || true)
+          echo "  简体中文语言包: ${n_zh:-0} 个"
+          [ "${n_zh:-0}" -ge 3 ] || { echo "::error::中文语言包不足（${n_zh:-0}）"; fail=1; }
+          # WiFi：S20 系列走开源 mt7915e + MT7986 固件 + wpad-openssl
+          # （S20M 变体在 DEVICE_PACKAGES 里有意去掉 WiFi，故按整 target manifest 核对）
+          echo "===== WiFi 驱动包核对（开源 mt7915e / MT7986 体系）====="
+          for p in kmod-mt7915e kmod-mt7986-firmware wpad-openssl; do
+            if grep -Eq "^${p}[[:space:]]" "$MF"; then
+              echo "  [ok] $p"
+            else
+              echo "::error::镜像 manifest 缺 WiFi 包 $p（S20L/S20P 无线将不可用）"
+              fail=1
+            fi
+          done
+          grep -Eq '^mt7986-wo-firmware[[:space:]]' "$MF" \
+            || echo "::warning::镜像缺 mt7986-wo-firmware（WiFi 可用但无硬件 offload 加速）"
+          [ "$fail" -eq 0 ] || { echo "::error::S20 包清单核对失败，拒绝标记为成功"; exit 1; }
+          echo "✔ 主题 / iStore / 中文 / WiFi 包清单核对通过"
+
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
