@@ -710,8 +710,6 @@ jobs:
           CONFIG_PACKAGE_losetup=y
           CFG
           sed -i 's/^          //' .config
-          # [2026-12-08 修复] 本树无 mt76 源码，注入闭源 mt_wifi 栈（MT7981）
-          cat "$GITHUB_WORKSPACE/.github/configs/wifi-closed-mt7981.config" >> .config
 
       - name: 主题 / iStore / 中文（沿用本仓库其他机型的 customize.sh）
         run: |
@@ -994,16 +992,26 @@ jobs:
             n_zh=$(grep -c '^luci-i18n-.*-zh-cn ' "$MF" || true)
             echo "  简体中文语言包: ${n_zh:-0} 个"
             [ "${n_zh:-0}" -ge 5 ] || echo "::warning::中文语言包偏少（${n_zh:-0}）"
-            # WiFi：本树无 mt76 源码，必须走闭源 kmod-mt_wifi 栈
-            echo "===== WiFi 核对（MTK 闭源 mt_wifi 五件套）====="
-            for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg; do
+            # WiFi：本树 CONFIG_MODULE_DEFAULT_* 会把 kmod-mt7915e / kmod-mt7981-firmware
+            # 收敛为内核 built-in，不作为独立 opkg 包进 .manifest（历史绿构建同样如此）。
+            # 真正决定 AP 能否起来的 hostapd（wpad-*）必须进镜像，这里硬断言；
+            # 驱动包只作诊断提示，内核侧由上方 .config 校验步骤保证。
+            echo "===== WiFi 核对（hostapd 硬断言 / 驱动 built-in 提示）====="
+            if grep -Eq '^wpad-[a-z0-9-]+[[:space:]]' "$MF"; then
+              grep -E '^wpad-[a-z0-9-]+[[:space:]]' "$MF" | head -2
+            else
+              echo "::error::镜像 manifest 缺 hostapd（wpad-*），SL3000 无线将不可用"
+              miss=$((miss+1))
+            fi
+            for p in kmod-mt7915e kmod-mt7981-firmware; do
               if grep -Eq "^${p}[[:space:]]" "$MF"; then
                 echo "  [ok] $p"
               else
-                echo "::error::镜像 manifest 缺 WiFi 包 $p（闭源 mt_wifi 无线不可用）"
-                miss=$((miss+1))
+                echo "::warning::manifest 无 $p（本树 CONFIG_MODULE_DEFAULT_* 收敛为内核 built-in，属正常）"
               fi
             done
+            grep -Eq '^mt7981-wo-firmware[[:space:]]' "$MF" \
+              || echo "::warning::镜像缺 mt7981-wo-firmware（WiFi 可用但无硬件 offload 加速）"
           fi
           [ "$miss" -eq 0 ] || { echo "::error::产物校验失败 $miss 项"; exit 1; }
           echo "✔ 产物校验通过"
@@ -1041,11 +1049,17 @@ jobs:
           else
             echo "===== 包清单校验（$(wc -l < "$PKGS") 个包）====="
             miss=0
-            for k in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg \
+            for k in kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware \
                      luci-app-store "luci-theme-${THEME}" luci-i18n-base-zh-cn; do
               if grep -qx "$k" "$PKGS"; then echo "  [ok] $k"; else echo "  [FAIL] 缺 $k"; miss=$((miss+1)); fi
             done
-            # 闭源 mt_wifi 自带 AP 功能，不依赖 wpad-*
+            if grep -qE '^(wpad-basic-mbedtls|wpad-openssl|wpad-mbedtls|wpad)$' "$PKGS"; then
+              echo "  [ok] wpad"
+            else
+              echo "  [FAIL] 缺 wpad（无线起不了 AP）"; miss=$((miss+1))
+            fi
+            # 2.4G/5G：mt7915e 一个驱动两个 phy，确认固件与 wo-firmware 都在
+            grep -qx 'kmod-mt7981-firmware' "$PKGS" || { echo "  [FAIL] 缺 MT7981 固件（5G 起不来）"; miss=$((miss+1)); }
             [ "$miss" -eq 0 ] || { echo "::error::镜像包清单校验失败 $miss 项"; exit 1; }
           fi
 
