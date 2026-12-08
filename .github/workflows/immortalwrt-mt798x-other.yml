@@ -406,24 +406,27 @@ jobs:
             echo "--- $m"
             grep -E 'luci-theme-argon|luci-app-store|luci-i18n-store-zh-cn|luci-i18n-base-zh-cn' "$m" || echo "  (缺)"
           done
-          # WiFi：白名单机型以 mt7915e + MT7981/7986 固件为主（开源 mt76 栈）
-          # 多设备共用 manifest，发现任一套 MTK WiFi 驱动即认为无线已进镜像
-          echo "===== WiFi 驱动包核对 ====="
+          # WiFi：本树 CONFIG_MODULE_DEFAULT_* 会把 mt76 驱动收敛为内核 built-in，
+          # 不作为独立 opkg 包进 .manifest。真正决定 AP 能否起来的 hostapd
+          # （wpad-*）必须进镜像，这里硬断言；驱动包只作诊断提示。
+          echo "===== WiFi 核对（hostapd 硬断言 / 驱动 built-in 提示）====="
           wifi_fail=0
           for m in $(ls bin/targets/mediatek/filogic/*.manifest | head -3); do
-            hit=0
-            for p in kmod-mt7915e kmod-mt7986-firmware kmod-mt7981-firmware; do
-              grep -Eq "^${p}[[:space:]]" "$m" && hit=1
-            done
-            if [ "$hit" -eq 1 ]; then
-              echo "  [ok] $m 含 MTK WiFi 驱动"
+            if grep -Eq '^wpad-[a-z0-9-]+[[:space:]]' "$m"; then
+              echo "  [ok] $m 含 hostapd"
             else
-              echo "::error::$m 里没有任何 MTK WiFi 驱动（无线将不可用）"
+              echo "::error::$m 里没有 hostapd（wpad-*，无线将不可用）"
               wifi_fail=1
             fi
+            hit=0
+            for p in kmod-mt7915e kmod-mt7986-firmware kmod-mt7981-firmware kmod-mt_wifi; do
+              grep -Eq "^${p}[[:space:]]" "$m" && hit=1
+            done
+            [ "$hit" -eq 1 ] && echo "  [ok] $m 含独立 MTK WiFi 驱动包" \
+              || echo "::warning::$m 无独立 MTK WiFi 驱动包（本树收敛为内核 built-in，属正常）"
           done
           if [ "$wifi_fail" -ne 0 ]; then
-            echo "::error::WiFi 驱动未进镜像，拒绝标记为成功"
+            echo "::error::hostapd 未进镜像，拒绝标记为成功"
             exit 1
           fi
 
