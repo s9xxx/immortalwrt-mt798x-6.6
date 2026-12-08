@@ -992,14 +992,22 @@ jobs:
             n_zh=$(grep -c '^luci-i18n-.*-zh-cn ' "$MF" || true)
             echo "  简体中文语言包: ${n_zh:-0} 个"
             [ "${n_zh:-0}" -ge 5 ] || echo "::warning::中文语言包偏少（${n_zh:-0}）"
-            # WiFi：SL3000 走开源 mt7915e + MT7981 固件 + wpad-basic-mbedtls
-            echo "===== WiFi 驱动包核对（开源 mt7915e 体系）====="
-            for p in kmod-mt7915e kmod-mt7981-firmware wpad-basic-mbedtls; do
+            # WiFi：本树 CONFIG_MODULE_DEFAULT_* 会把 kmod-mt7915e / kmod-mt7981-firmware
+            # 收敛为内核 built-in，不作为独立 opkg 包进 .manifest（历史绿构建同样如此）。
+            # 真正决定 AP 能否起来的 hostapd（wpad-*）必须进镜像，这里硬断言；
+            # 驱动包只作诊断提示，内核侧由上方 .config 校验步骤保证。
+            echo "===== WiFi 核对（hostapd 硬断言 / 驱动 built-in 提示）====="
+            if grep -Eq '^wpad-[a-z0-9-]+[[:space:]]' "$MF"; then
+              grep -E '^wpad-[a-z0-9-]+[[:space:]]' "$MF" | head -2
+            else
+              echo "::error::镜像 manifest 缺 hostapd（wpad-*），SL3000 无线将不可用"
+              miss=$((miss+1))
+            fi
+            for p in kmod-mt7915e kmod-mt7981-firmware; do
               if grep -Eq "^${p}[[:space:]]" "$MF"; then
                 echo "  [ok] $p"
               else
-                echo "::error::镜像 manifest 缺 WiFi 包 $p（SL3000 无线将不可用）"
-                miss=$((miss+1))
+                echo "::warning::manifest 无 $p（本树 CONFIG_MODULE_DEFAULT_* 收敛为内核 built-in，属正常）"
               fi
             done
             grep -Eq '^mt7981-wo-firmware[[:space:]]' "$MF" \
