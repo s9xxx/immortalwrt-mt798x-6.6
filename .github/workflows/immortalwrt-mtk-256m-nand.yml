@@ -291,7 +291,7 @@ jobs:
           done
           grep -qE '^CONFIG_MTK_MT_WIFI=m$' .config \
             || { echo "::error::CONFIG_MTK_MT_WIFI 未生效"; exit 1; }
-          echo "✔ MTK 闭源 mt_wifi 配置栈已全部生效
+          echo "✔ MTK 闭源 mt_wifi 配置栈已全部生效"
           grep -q "CONFIG_SIGNED_PACKAGES is not set" .config \
             || { echo "::error::包索引签名未关闭，package/index 会因缺 usign 失败"; exit 1; }
 
@@ -426,7 +426,7 @@ jobs:
             echo "::error::MTK 闭源 WiFi 栈未全部进镜像，拒绝标记为成功"
             exit 1
           fi
-          echo "✔ MTK 闭源 mt_wifi 五件套全部进镜像
+          echo "✔ MTK 闭源 mt_wifi 五件套全部进镜像"
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
