@@ -398,7 +398,7 @@ jobs:
           echo "✔ cmcc_xr30-nand 的 factory + sysupgrade 双产物齐全"
           echo "✔ 共 $n 个固件，机型齐全"
 
-      - name: 核对镜像内包清单
+      - name: 核对镜像内包清单（主题 / iStore / 中文 / WiFi 驱动）
         working-directory: imm
         run: |
           echo "===== 抽查 manifest（argon / iStore / 中文）====="
@@ -406,6 +406,26 @@ jobs:
             echo "--- $m"
             grep -E 'luci-theme-argon|luci-app-store|luci-i18n-store-zh-cn|luci-i18n-base-zh-cn' "$m" || echo "  (缺)"
           done
+          # WiFi：白名单机型以 mt7915e + MT7981/7986 固件为主（开源 mt76 栈）
+          # 多设备共用 manifest，发现任一套 MTK WiFi 驱动即认为无线已进镜像
+          echo "===== WiFi 驱动包核对 ====="
+          wifi_fail=0
+          for m in $(ls bin/targets/mediatek/filogic/*.manifest | head -3); do
+            hit=0
+            for p in kmod-mt7915e kmod-mt7986-firmware kmod-mt7981-firmware; do
+              grep -Eq "^${p}[[:space:]]" "$m" && hit=1
+            done
+            if [ "$hit" -eq 1 ]; then
+              echo "  [ok] $m 含 MTK WiFi 驱动"
+            else
+              echo "::error::$m 里没有任何 MTK WiFi 驱动（无线将不可用）"
+              wifi_fail=1
+            fi
+          done
+          if [ "$wifi_fail" -ne 0 ]; then
+            echo "::error::WiFi 驱动未进镜像，拒绝标记为成功"
+            exit 1
+          fi
 
       - name: 发布 Release
         if: github.event_name != 'workflow_dispatch' || inputs.make_release
