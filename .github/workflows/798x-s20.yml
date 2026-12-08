@@ -54,7 +54,7 @@ jobs:
             DEVICE_VENDOR := Super Gateway
             DEVICE_DTS_DIR := ../dts
             DEVICE_DTS_LOADADDR := 0x47000000
-            DEVICE_PACKAGES := kmod-mt7915e kmod-mt7986-firmware mt7986-wo-firmware \\
+            DEVICE_PACKAGES := \\
               kmod-usb3 kmod-nvme kmod-mmc kmod-fs-f2fs kmod-fs-ext4 kmod-fs-vfat \\
               mkf2fs f2fsck e2fsprogs blkid blockdev losetup automount
             KERNEL := kernel-bin | lzma | fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
@@ -74,7 +74,7 @@ jobs:
             DEVICE_DTS := mt7986a-supergateway-s20m
             $(call Device/supergateway_s20-common)
             DEVICE_MODEL := S20M
-            DEVICE_PACKAGES += -kmod-mt7915e -kmod-mt7986-firmware -wpad-openssl
+            DEVICE_PACKAGES += # S20M: 无 WiFi 变体
           endef
           TARGET_DEVICES += supergateway_s20m
 
@@ -246,6 +246,8 @@ jobs:
           done
           # 主题 + 全量 zh-cn 语言包 + iStore 由 vendor.sh config 注入
           bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" config .config
+          # [2026-12-08 修复] 本树无 mt76 源码，注入闭源 mt_wifi 栈（MT7986）
+          cat "$GITHUB_WORKSPACE/.github/configs/wifi-closed-mt7986.config" >> .config
           make defconfig
           # 显式再打开一次机型（defconfig 可能把 MULTI_PROFILE 下的机型压回 n）
           for d in $DEVICES; do
@@ -379,24 +381,13 @@ jobs:
           # 真正决定 AP 能否起来的 hostapd（wpad-*）必须进镜像，这里硬断言；
           # 驱动包只作诊断提示，内核侧由上方 .config 校验步骤保证。
           # （S20M 变体在 DEVICE_PACKAGES 里有意去掉 WiFi，故按整 target manifest 核对）
-          echo "===== WiFi 核对（hostapd 硬断言 / 驱动 built-in 提示）====="
-          if grep -Eq '^wpad-[a-z0-9-]+[[:space:]]' "$MF"; then
-            grep -E '^wpad-[a-z0-9-]+[[:space:]]' "$MF" | head -2
-          else
-            echo "::error::镜像 manifest 缺 hostapd（wpad-*），S20L/S20P 无线将不可用"
-            fail=1
-          fi
-          for p in kmod-mt7915e kmod-mt7986-firmware; do
-            if grep -Eq "^${p}[[:space:]]" "$MF"; then
-              echo "  [ok] $p"
-            else
-              echo "::warning::manifest 无 $p（本树 CONFIG_MODULE_DEFAULT_* 收敛为内核 built-in，属正常）"
-            fi
+          echo "===== WiFi 核对（MTK 闭源 mt_wifi 五件套，MT7986）====="
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg; do
+            grep -Eq "^${p}[[:space:]]" "$MF" && echo "  [ok] $p" \
+              || { echo "::error::镜像 manifest 缺 WiFi 包 $p（闭源 mt_wifi 无线不可用）"; fail=1; }
           done
-          grep -Eq '^mt7986-wo-firmware[[:space:]]' "$MF" \
-            || echo "::warning::镜像缺 mt7986-wo-firmware（WiFi 可用但无硬件 offload 加速）"
           [ "$fail" -eq 0 ] || { echo "::error::S20 包清单核对失败，拒绝标记为成功"; exit 1; }
-          echo "✔ 主题 / iStore / 中文 / WiFi 包清单核对通过"
+          echo "✔ 主题 / iStore / 中文 / MTK 闭源 mt_wifi 核对通过"
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
