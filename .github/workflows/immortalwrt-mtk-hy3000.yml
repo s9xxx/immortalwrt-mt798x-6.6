@@ -412,7 +412,7 @@ jobs:
             ls -lh out | tail -n +2 | awk '{printf "| %s | %s |\n", $9, $5}'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 核对镜像内包清单（主题 / iStore / 中文）
+      - name: 核对镜像内包清单（主题 / iStore / 中文 / WiFi 驱动）
         run: |
           # 编译成功不等于主题真的进了镜像（kconfig 可能把它丢掉），这里用
           # 构建产物里的 .manifest 直接核对，结论走 ::error/::warning 注解，
@@ -437,6 +437,22 @@ jobs:
           grep -q '^luci-app-store ' "$mf" && echo "✔ iStore 市场已进镜像" \
             || echo "::warning::iStore 市场没进镜像"
           [ "$n_zh" -ge 5 ] || echo "::warning::镜像里中文语言包只有 $n_zh 个（偏少）"
+
+          echo "===== WiFi 驱动包核对（MTK mt_wifi 闭源体系）====="
+          wifi_fail=0
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg; do
+            if grep -Eq "^${p}[[:space:]]" "$mf"; then
+              echo "  [ok] $p"
+            else
+              echo "::error::镜像 manifest 缺 WiFi 包 $p（HY3000 mt_wifi 无线将不可用）"
+              wifi_fail=1
+            fi
+          done
+          if [ "$wifi_fail" -ne 0 ]; then
+            echo "::error::HY3000 WiFi 驱动/配置未全部进镜像，拒绝标记为成功"
+            exit 1
+          fi
+          echo "✔ MTK mt_wifi 五件套全部进镜像"
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
