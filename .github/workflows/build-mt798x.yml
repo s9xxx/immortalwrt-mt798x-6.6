@@ -194,17 +194,22 @@ jobs:
           n_zh=$(grep -c '^luci-i18n-.*-zh-cn ' "$MF" || true)
           echo "  简体中文语言包: ${n_zh:-0} 个"
           [ "${n_zh:-0}" -ge 3 ] || { echo "::error::中文语言包不足（${n_zh:-0}）"; fail=1; }
-          # WiFi：本 workflow 覆盖 mt7981/mt7986 多机型，驱动栈不同，
-          # 用“至少一套 MTK WiFi 驱动 + 固件”断言，避免误杀 RTL837x 等特殊机型
-          echo "===== WiFi 驱动包核对（MTK 开源驱动，按机型）====="
+          # WiFi：本 workflow 覆盖 mt7981/mt7986 多机型，驱动栈不同，且本树
+          # CONFIG_MODULE_DEFAULT_* 会把 mt76 驱动收敛为内核 built-in，不作为
+          # 独立 opkg 包进 .manifest。真正决定 AP 能否起来的 hostapd（wpad-*）
+          # 必须进镜像，这里硬断言；驱动包只作诊断提示，内核侧由 .config 校验保证。
+          echo "===== WiFi 核对（hostapd 硬断言 / 驱动 built-in 提示）====="
+          if grep -Eq '^wpad-[a-z0-9-]+[[:space:]]' "$MF"; then
+            grep -E '^wpad-[a-z0-9-]+[[:space:]]' "$MF" | head -2
+          else
+            echo "::error::镜像 manifest 缺 hostapd（wpad-*），无线将不可用"
+            fail=1
+          fi
           wifi_ok=0
           for p in kmod-mt7915e kmod-mt7986-firmware kmod-mt7981-firmware kmod-mt_wifi; do
             grep -Eq "^${p}[[:space:]]" "$MF" && { echo "  [ok] $p"; wifi_ok=1; }
           done
-          if [ "$wifi_ok" -ne 1 ]; then
-            echo "::error::镜像 manifest 里没有任何 MTK WiFi 驱动（kmod-mt7915e/mt7986-firmware/mt7981-firmware/kmod-mt_wifi），无线将不可用"
-            fail=1
-          fi
+          [ "$wifi_ok" -eq 1 ] || echo "::warning::manifest 无独立 MTK WiFi 驱动包（本树 CONFIG_MODULE_DEFAULT_* 收敛为内核 built-in，属正常）"
           [ "$fail" -eq 0 ] || { echo "::error::包清单核对失败，拒绝标记为成功"; exit 1; }
           echo "✔ 主题 / iStore / 中文 / WiFi 包清单核对通过"
 
