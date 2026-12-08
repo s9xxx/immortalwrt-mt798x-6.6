@@ -383,7 +383,7 @@ jobs:
             ls -lh out | tail -n +2 | awk '{printf "| %s | %s |\n", $9, $5}'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 核对镜像内包清单（主题 / iStore / 中文）
+      - name: 核对镜像内包清单（主题 / iStore / 中文 / WiFi 驱动）
         run: |
           # 编译成功不等于主题真的进了镜像（kconfig 可能把它丢掉），这里用
           # 构建产物里的 .manifest 直接核对，结论走 ::error/::warning 注解，
@@ -408,6 +408,29 @@ jobs:
           grep -q '^luci-app-store ' "$mf" && echo "✔ iStore 市场已进镜像" \
             || echo "::warning::iStore 市场没进镜像"
           [ "$n_zh" -ge 5 ] || echo "::warning::镜像里中文语言包只有 $n_zh 个（偏少）"
+          # ---- WiFi 驱动包断言（下一轮编译自动验证 mt7981 无线是否真进镜像）----
+          # 背景：上方配置脚本写了 CONFIG_PACKAGE_kmod-mt7915e=y 等，但 defconfig
+          # 阶段被 CONFIG_MODULE_DEFAULT_* 收敛，实际 .config 里看不到它们；
+          # 之前的清单校验只查主题/市场/中文，从没验证驱动是否真进镜像。
+          # 这里以产物 .manifest 为准——缺任一驱动/固件/hostapd，WiFi 就起不来。
+          echo "===== WiFi 驱动包核对 ====="
+          wifi_fail=0
+          for p in kmod-mt7915e kmod-mt7981-firmware wpad-openssl; do
+            if grep -Eq "^${p}[[:space:]]" "$mf"; then
+              echo "  [ok] $p"
+            else
+              echo "::error::镜像 manifest 缺 WiFi 包 $p（无线将不可用）"
+              wifi_fail=1
+            fi
+          done
+          # mt7981-wo-firmware 是 offload 加速固件，缺了 WiFi 仍可用，仅提示
+          grep -Eq '^mt7981-wo-firmware[[:space:]]' "$mf" \
+            || echo "::warning::镜像缺 mt7981-wo-firmware（WiFi 可用但无硬件 offload 加速）"
+          if [ "$wifi_fail" -ne 0 ]; then
+            echo "::error::WiFi 驱动/固件未全部进镜像，拒绝标记为成功"
+            exit 1
+          fi
+          echo "✔ WiFi 驱动 kmod-mt7915e + 固件 kmod-mt7981-firmware + hostapd wpad-openssl 全部进镜像"
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
