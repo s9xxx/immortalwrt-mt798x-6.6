@@ -258,6 +258,9 @@ jobs:
           CFG
             bash "$V" collections   # luci 集合改为依赖本次主题
             bash "$V" config .config # 切主题 + 全量中文语言包
+            # [2026-12-08 修复] 本树无 mt76 源码，开源 kmod-mt7915e 会被 defconfig 丢弃。
+            # 注入本树自带的闭源 mt_wifi 栈（hy3000/FUR-602 已验证），否则固件无无线。
+            cat "$GITHUB_WORKSPACE/.github/configs/wifi-closed-mt7981.config" >> .config
             make defconfig > /dev/null
           }
 
@@ -281,16 +284,16 @@ jobs:
           grep -q '^CONFIG_PACKAGE_luci-i18n-base-zh-cn=y$' .config \
             || { echo "::error::luci-i18n-base-zh-cn 未生效（界面不会是中文）"; exit 1; }
           echo "✔ 中文语言包 $n 个；主题 $theme；iStore 已选入"
-          grep -E "CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7981-firmware|mt7981-wo-firmware|wpad-openssl)=" .config
-          # 无线硬断言：wifi-scripts 负责生成 /etc/config/wireless，缺它网络页面无无线
-          # 本树 kmod-mt7915e 由 CONFIG_MODULE_DEFAULT_* 在 defconfig 阶段收敛，
-          # 历史绿构建的 .config 同样没有 CONFIG_PACKAGE_kmod-mt7915e=y，
-          # 因此只断言真正决定 /etc/config/wireless 和 hostapd 的配置项。
-          for p in wifi-scripts ucode-mod-nl80211 ucode-mod-rtnl ucode-mod-ubus ucode-mod-uci wpad-openssl; do
+          echo "===== 闭源 mt_wifi 配置复核（defconfig 后）====="
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg \
+                   kmod-conninfra kmod-warp; do
             grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
-              || { echo "::error::${p} 未生效（网络页面会没有无线）"; exit 1; }
+              || { echo "::error::${p} 未生效（闭源 mt_wifi 无线将不可用）"; exit 1; }
+            echo "  [ok] $p"
           done
-          echo "✔ wifi-scripts + ucode 无线依赖链已选入"
+          grep -qE '^CONFIG_MTK_MT_WIFI=m$' .config \
+            || { echo "::error::CONFIG_MTK_MT_WIFI 未生效"; exit 1; }
+          echo "✔ MTK 闭源 mt_wifi 配置栈已全部生效
           grep -q "CONFIG_SIGNED_PACKAGES is not set" .config \
             || { echo "::error::包索引签名未关闭，package/index 会因缺 usign 失败"; exit 1; }
 
@@ -408,36 +411,24 @@ jobs:
           grep -q '^luci-app-store ' "$mf" && echo "✔ iStore 市场已进镜像" \
             || echo "::warning::iStore 市场没进镜像"
           [ "$n_zh" -ge 5 ] || echo "::warning::镜像里中文语言包只有 $n_zh 个（偏少）"
-          # ---- WiFi 核对（hostapd 硬断言 + 驱动 built-in 提示）----
-          # 本树（immortalwrt-mt798x-6.6）的 CONFIG_MODULE_DEFAULT_* 会把
-          # kmod-mt7915e / kmod-mt7981-firmware 收敛为内核 built-in，它们不会
-          # 作为独立 opkg 包出现在 .manifest（历史绿构建同样如此）。之前按
-          # "manifest 必须含这些包名"硬断言是错误前提，会误杀正常固件。
-          # 真正决定 AP 能否起来的 hostapd（wpad-*）必须进镜像，这里硬断言；
-          # 驱动包只作诊断提示，内核侧配置由上方 .config 校验步骤保证。
-          echo "===== WiFi 核对（hostapd 硬断言 / 驱动 built-in 提示）====="
+          # ---- WiFi 核对（MTK 闭源 mt_wifi 五件套硬断言）----
+          # 本树无 package/kernel/mt76 源码，开源 kmod-mt7915e 不存在；
+          # 真正让无线可用的是本树自带的闭源 kmod-mt_wifi 栈（hy3000/FUR-602 已验证）。
+          echo "===== WiFi 核对（MTK 闭源 mt_wifi 五件套）====="
           wifi_fail=0
-          if grep -Eq '^wpad-[a-z0-9-]+[[:space:]]' "$mf"; then
-            grep -E '^wpad-[a-z0-9-]+[[:space:]]' "$mf" | head -2
-          else
-            echo "::error::镜像 manifest 缺 hostapd（wpad-*），无线将不可用"
-            wifi_fail=1
-          fi
-          for p in kmod-mt7915e kmod-mt7981-firmware; do
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg; do
             if grep -Eq "^${p}[[:space:]]" "$mf"; then
               echo "  [ok] $p"
             else
-              echo "::warning::manifest 无 $p（本树 CONFIG_MODULE_DEFAULT_* 收敛为内核 built-in，属正常）"
+              echo "::error::镜像 manifest 缺 WiFi 包 $p（闭源 mt_wifi 无线将不可用）"
+              wifi_fail=1
             fi
           done
-          # mt7981-wo-firmware 是 offload 加速固件，缺了 WiFi 仍可用，仅提示
-          grep -Eq '^mt7981-wo-firmware[[:space:]]' "$mf" \
-            || echo "::warning::镜像缺 mt7981-wo-firmware（WiFi 可用但无硬件 offload 加速）"
           if [ "$wifi_fail" -ne 0 ]; then
-            echo "::error::hostapd 未进镜像，拒绝标记为成功"
+            echo "::error::MTK 闭源 WiFi 栈未全部进镜像，拒绝标记为成功"
             exit 1
           fi
-          echo "✔ hostapd 已进镜像；MTK 驱动为内核 built-in（.config 阶段已校验）"
+          echo "✔ MTK 闭源 mt_wifi 五件套全部进镜像
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
