@@ -424,8 +424,6 @@ jobs:
             exit 1
           fi
           echo "✔ MTK 闭源 mt_wifi 五件套全部进镜像"
-            exit 1
-          fi
 
       - name: 发布 Release
         if: github.event_name != 'workflow_dispatch' || inputs.make_release
