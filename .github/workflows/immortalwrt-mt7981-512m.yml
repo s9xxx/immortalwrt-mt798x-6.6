@@ -207,6 +207,8 @@ jobs:
             bash "$V" collections   # luci 集合改为依赖本次主题
             bash "$V" config .config # 切主题 + 全量中文语言包
             bash "$V" wifi           # 无线首启增强（国码 CN / 160MHz / 802.11kvr）
+            # [2026-12-08 修复] 本树无 mt76 源码，注入闭源 mt_wifi 栈（MT7986 512M 机型）
+            cat "$GITHUB_WORKSPACE/.github/configs/wifi-closed-mt7986.config" >> .config
             make defconfig > /dev/null
           }
 
@@ -236,7 +238,16 @@ jobs:
           grep -q '^CONFIG_PACKAGE_luci-i18n-base-zh-cn=y$' .config \
             || { echo "::error::luci-i18n-base-zh-cn 未生效（界面不会是中文）"; exit 1; }
           echo "✔ 中文语言包 $n 个；主题 $theme；iStore 已选入"
-          grep -E "CONFIG_PACKAGE_(kmod-mt7915e|kmod-mt7986-firmware|mt7986-wo-firmware|wpad-openssl)=" .config
+          echo "===== 闭源 mt_wifi 配置复核（defconfig 后，MT7986）====="
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg \
+                   kmod-conninfra kmod-warp; do
+            grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
+              || { echo "::error::${p} 未生效（闭源 mt_wifi 无线将不可用）"; exit 1; }
+            echo "  [ok] $p"
+          done
+          grep -qE '^CONFIG_MTK_MT_WIFI=m$' .config \
+            || { echo "::error::CONFIG_MTK_MT_WIFI 未生效"; exit 1; }
+          echo "✔ MTK 闭源 mt_wifi 配置栈已全部生效"
           grep -q "CONFIG_SIGNED_PACKAGES is not set" .config \
             || { echo "::error::包索引签名未关闭，package/index 会因缺 usign 失败"; exit 1; }
           grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=y$' .config \
@@ -348,6 +359,19 @@ jobs:
           grep -q '^luci-app-store ' "$mf" && echo "✔ iStore 市场已进镜像" \
             || echo "::warning::iStore 市场没进镜像"
           [ "$n_zh" -ge 5 ] || echo "::warning::镜像里中文语言包只有 $n_zh 个（偏少）"
+          # WiFi：本树无 mt76 源码，校验闭源 mt_wifi 五件套真的进镜像
+          echo "===== WiFi 核对（MTK 闭源 mt_wifi 五件套，MT7986）====="
+          wifi_fail=0
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg; do
+            if grep -Eq "^${p}[[:space:]]" "$mf"; then
+              echo "  [ok] $p"
+            else
+              echo "::error::镜像 manifest 缺 WiFi 包 $p（闭源 mt_wifi 无线将不可用）"
+              wifi_fail=1
+            fi
+          done
+          [ "$wifi_fail" -eq 0 ] || { echo "::error::MTK 闭源 WiFi 栈未进镜像，拒绝标记为成功"; exit 1; }
+          echo "✔ MTK 闭源 mt_wifi 五件套全部进镜像"
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
