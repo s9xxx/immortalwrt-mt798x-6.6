@@ -285,6 +285,8 @@ jobs:
             # 主题切到 vantage（回退 argon）+ 全量简体中文语言包。必须放在
             # gen_config.py 之后：那一步是整体重写 .config，之前的注入会被覆盖。
             bash "$GITHUB_WORKSPACE/.github/scripts/vendor.sh" config .config
+            # [2026-12-08 修复] 本树无 mt76 源码，注入闭源 mt_wifi 栈（MT7981 TR3000）
+            cat "$GITHUB_WORKSPACE/.github/configs/wifi-closed-mt7981.config" >> .config
             # 3) defconfig —— kconfig 遇递归依赖时仍会写出 .config 并 exit 0，只能事后复核
             if ! make -j1 defconfig > defconfig.log 2>&1; then
               tail -40 defconfig.log
@@ -476,6 +478,19 @@ jobs:
           grep -q '^luci-app-store ' "$mf" && echo "✔ iStore 市场已进镜像" \
             || echo "::warning::iStore 市场没进镜像"
           [ "$n_zh" -ge 5 ] || echo "::warning::镜像里中文语言包只有 $n_zh 个（偏少）"
+          # WiFi：本树无 mt76 源码，校验闭源 mt_wifi 五件套真的进镜像
+          echo "===== WiFi 核对（MTK 闭源 mt_wifi 五件套，MT7981）====="
+          wifi_fail=0
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg; do
+            if grep -Eq "^${p}[[:space:]]" "$mf"; then
+              echo "  [ok] $p"
+            else
+              echo "::error::镜像 manifest 缺 WiFi 包 $p（闭源 mt_wifi 无线将不可用）"
+              wifi_fail=1
+            fi
+          done
+          [ "$wifi_fail" -eq 0 ] || { echo "::error::MTK 闭源 WiFi 栈未进镜像，拒绝标记为成功"; exit 1; }
+          echo "✔ MTK 闭源 mt_wifi 五件套全部进镜像"
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
