@@ -170,6 +170,44 @@ jobs:
           (cd out && sha256sum ./* > sha256sums.txt) 2>/dev/null || true
           ls -lh out
 
+      - name: 核对镜像内包清单（主题 / iStore / 中文 / WiFi 驱动）
+        if: steps.pick.outputs.selected != 'false'
+        run: |
+          MF=$(ls openwrt/bin/targets/mediatek/filogic/*.manifest 2>/dev/null | head -1)
+          if [ -z "$MF" ]; then
+            echo "::error::找不到 .manifest，无法核对镜像内真实包清单"
+            exit 1
+          fi
+          echo "===== $MF 包清单核对 ====="
+          fail=0
+          grep -E '^luci-theme-' "$MF" || echo "（清单里没有 luci-theme-*）"
+          if grep -Eq '^luci-theme-argon[[:space:]]' "$MF"; then
+            echo "  [ok] argon 主题已进镜像"
+          else
+            echo "::error::argon 主题没进镜像"; fail=1
+          fi
+          if grep -Eq '^luci-app-store[[:space:]]' "$MF"; then
+            echo "  [ok] iStore 市场已进镜像"
+          else
+            echo "::warning::iStore 市场没进镜像"
+          fi
+          n_zh=$(grep -c '^luci-i18n-.*-zh-cn ' "$MF" || true)
+          echo "  简体中文语言包: ${n_zh:-0} 个"
+          [ "${n_zh:-0}" -ge 3 ] || { echo "::error::中文语言包不足（${n_zh:-0}）"; fail=1; }
+          # WiFi：本 workflow 覆盖 mt7981/mt7986 多机型，驱动栈不同，
+          # 用“至少一套 MTK WiFi 驱动 + 固件”断言，避免误杀 RTL837x 等特殊机型
+          echo "===== WiFi 驱动包核对（MTK 开源驱动，按机型）====="
+          wifi_ok=0
+          for p in kmod-mt7915e kmod-mt7986-firmware kmod-mt7981-firmware kmod-mt_wifi; do
+            grep -Eq "^${p}[[:space:]]" "$MF" && { echo "  [ok] $p"; wifi_ok=1; }
+          done
+          if [ "$wifi_ok" -ne 1 ]; then
+            echo "::error::镜像 manifest 里没有任何 MTK WiFi 驱动（kmod-mt7915e/mt7986-firmware/mt7981-firmware/kmod-mt_wifi），无线将不可用"
+            fail=1
+          fi
+          [ "$fail" -eq 0 ] || { echo "::error::包清单核对失败，拒绝标记为成功"; exit 1; }
+          echo "✔ 主题 / iStore / 中文 / WiFi 包清单核对通过"
+
       - name: 上传 artifact
         if: steps.pick.outputs.selected != 'false'
         uses: actions/upload-artifact@v4
