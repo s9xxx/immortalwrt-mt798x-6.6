@@ -934,7 +934,7 @@ jobs:
             exit 1
           fi
 
-      - name: 产物校验（只 sysupgrade + 无线包在镜像里）
+      - name: 产物校验（sysupgrade + 主题/iStore/中文 + 无线包在镜像里）
         run: |
           set -uo pipefail
           B=openwrt/bin/targets/mediatek/filogic
@@ -964,6 +964,46 @@ jobs:
             done
           else
             echo "  [warn] 找不到内核 .config，跳过内核项校验"
+          fi
+
+          # manifest 才是镜像真实包清单（.config 会被 defconfig 收敛，不能只信 .config）
+          MF=""
+          for _m in openwrt/bin/targets/mediatek/filogic/*.manifest bin/targets/mediatek/filogic/*.manifest; do
+            [ -f "$_m" ] && { MF="$_m"; break; }
+          done
+          echo "===== 包清单核对 manifest=${MF:-（未找到）} ====="
+          if [ -z "$MF" ]; then
+            echo "::error::找不到 .manifest，无法核对镜像内真实包清单"
+            miss=$((miss+1))
+          else
+            theme=$(cat openwrt/.theme 2>/dev/null || cat .theme 2>/dev/null || echo argon)
+            echo "期望主题: $theme"
+            grep -E '^luci-theme-' "$MF" || echo "（清单里没有任何 luci-theme-*）"
+            if grep -q "^luci-theme-$theme " "$MF"; then
+              echo "  [ok] 默认主题 $theme 已进镜像"
+            else
+              echo "::error::默认主题 $theme 没进镜像"; miss=$((miss+1))
+            fi
+            if grep -q '^luci-app-store ' "$MF"; then
+              echo "  [ok] iStore 市场已进镜像"
+            else
+              echo "::warning::iStore 市场没进镜像"
+            fi
+            n_zh=$(grep -c '^luci-i18n-.*-zh-cn ' "$MF" || true)
+            echo "  简体中文语言包: ${n_zh:-0} 个"
+            [ "${n_zh:-0}" -ge 5 ] || echo "::warning::中文语言包偏少（${n_zh:-0}）"
+            # WiFi：SL3000 走开源 mt7915e + MT7981 固件 + wpad-basic-mbedtls
+            echo "===== WiFi 驱动包核对（开源 mt7915e 体系）====="
+            for p in kmod-mt7915e kmod-mt7981-firmware wpad-basic-mbedtls; do
+              if grep -Eq "^${p}[[:space:]]" "$MF"; then
+                echo "  [ok] $p"
+              else
+                echo "::error::镜像 manifest 缺 WiFi 包 $p（SL3000 无线将不可用）"
+                miss=$((miss+1))
+              fi
+            done
+            grep -Eq '^mt7981-wo-firmware[[:space:]]' "$MF" \
+              || echo "::warning::镜像缺 mt7981-wo-firmware（WiFi 可用但无硬件 offload 加速）"
           fi
           [ "$miss" -eq 0 ] || { echo "::error::产物校验失败 $miss 项"; exit 1; }
           echo "✔ 产物校验通过"
