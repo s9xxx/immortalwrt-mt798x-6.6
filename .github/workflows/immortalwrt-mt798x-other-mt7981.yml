@@ -13,7 +13,7 @@
 #   - 定时：每周一、周三 北京时间 12:00（UTC 04:00）
 #=====================================================================================
 
-name: 🏗️ ImmortalWrt MT798x 移植机型 MT7981 (lede ported)
+name: '【闭源】🏗️ ImmortalWrt MT798x 移植机型 MT7981 (lede ported)'
 
 on:
   workflow_dispatch:
