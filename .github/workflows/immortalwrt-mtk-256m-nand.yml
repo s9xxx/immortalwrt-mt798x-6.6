@@ -12,7 +12,7 @@
 # iStore 市场：官方 istore feed（linkease/istore）+ 强制简体中文（luci.main.lang=zh_cn）。
 # 定时：每周二、周四 12:00（北京时间）= cron 0 4 * * 2,4（UTC），成功后发布 Release。
 #=====================================================================================
-name: ImmortalWrt 24.10 · RAX3000M / XR30 NAND (256M)
+name: '【闭源】ImmortalWrt 24.10 · RAX3000M / XR30 NAND (256M)'
 
 on:
   workflow_dispatch:
