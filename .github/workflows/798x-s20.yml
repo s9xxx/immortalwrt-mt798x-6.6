@@ -3,7 +3,7 @@
 # 定时：每周二 08:00（北京时间）= UTC 00:00（cron 0 0 * * 2）
 # 主题：luci-theme-argon（feeds 自带）+ iStore 软件中心 + 全量简体中文包 + 强制中文界面
 # Release：编译成功发布，tag = immortalwrt-798x-s20-YYYYMMDD
-name: 🛠️ ImmortalWrt 798x S20 Series Build
+name: '【闭源】🛠️ ImmortalWrt 798x S20 Series Build'
 
 on:
   workflow_dispatch:
