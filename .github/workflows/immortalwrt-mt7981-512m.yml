@@ -20,7 +20,7 @@
 #
 # ⚠️ 三台原厂都是 128MB NAND：刷这些固件前必须已换 512MB 颗粒 + 刷对应大分区 U-Boot；
 #    原厂 128M 机器会因 compatible 不匹配被拒绝升级（故意的，防变砖）。
-name: ImmortalWrt 24.10 · AX6000 / N60 Pro / X60 Pro (512M NAND)
+name: '【闭源】ImmortalWrt 24.10 · AX6000 / N60 Pro / X60 Pro (512M NAND)'
 
 on:
   schedule:
