@@ -87,7 +87,7 @@ jobs:
       - name: 恢复 ccache
         uses: actions/cache@v4
         with:
-          path: ~/.ccache
+          path: ${{ github.workspace }}/.ccache
           key: ccache-imm-mt798x-ported-${{ github.run_id }}
           restore-keys: ccache-imm-mt798x-ported-
 
@@ -276,6 +276,11 @@ jobs:
               print('::error::找不到这些设备块: %s' % ' '.join(miss)); sys.exit(1)
           print('✔ 已注入 %s 到 %d 台设备' % (' '.join(extra), len(devs)))
           PYEOF
+
+      - name: 启用 ccache
+        run: |
+          grep -qxF "CONFIG_CCACHE=y" .config || echo "CONFIG_CCACHE=y" >> .config
+          make defconfig >/dev/null
 
       - name: dts 预检（提前发现 6.6 不兼容的 dts）
         working-directory: imm
