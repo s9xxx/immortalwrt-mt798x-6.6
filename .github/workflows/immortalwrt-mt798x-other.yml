@@ -1,8 +1,14 @@
 #=====================================================================================
 # Build ImmortalWrt-MT798x-6.6 (s9xxx) for lede/Kwrt 移植机型（mt798x / filogic）
 #=====================================================================================
-# 覆盖 tvliving/lede 有、immortalwrt-mt798x-6.6 原本没有的 filogic 设备（本 workflow 只编 MT7986 的 9 台）
-#   MT7986: clx_s20l / hf_m7986r1-emmc / hf_m7986r1-nand / ikuai_q6000 / ikuai_q6000-emmc / jdcloud_re-cs-05 / xiaomi_redmi-router-ax6000 / bananapi_bpi-r3-mini-emmc / bananapi_bpi-r3-mini-nand
+# 覆盖 tvliving/lede 有、immortalwrt-mt798x-6.6 原本没有的 filogic 设备（本 workflow 先编 24 台，
+#   mt7981: cetron_ct3003-mod / cmcc_a10-mod / cmcc_rax3000m-emmc / cmcc_rax3000m-nand /
+#           cmcc_xr30-emmc / cmcc_xr30-nand / cudy_tr3000-256mb-v1 / cudy_tr3000-mod / fzs_5gcpe-p3 /
+#           globitel_bt-r320 / huasifei_ws3006 / huasifei_ws3009 / ikuai_q3000 /
+#           tenbay_wr3000k / xiaomi_mi-router-wr30u
+#   mt7986: clx_s20l / hf_m7986r1-emmc / hf_m7986r1-nand / ikuai_q6000 / ikuai_q6000-emmc /
+#           jdcloud_re-cs-05 / xiaomi_redmi-router-ax6000 /
+#           bananapi_bpi-r3-mini-emmc / bananapi_bpi-r3-mini-nand
 #   待 uboot 支持（暂不参与编译，定义已在 filogic.mk 里）：
 #     mt7988: tplink_tl-7dr7299-v1 / mt7987: bananapi_bpi-r4-lite、glinet_gl-mt3600be、tenda_be12-pro
 #
@@ -13,7 +19,7 @@
 #   - 定时：每周一、周三 北京时间 12:00（UTC 04:00）
 #=====================================================================================
 
-name: '【闭源】🏗️ ImmortalWrt MT798x 移植机型 MT7986 (lede ported)'
+name: 🏗️ ImmortalWrt MT798x 移植机型 (lede ported)
 
 on:
   workflow_dispatch:
@@ -26,7 +32,7 @@ on:
   push:
     branches: [openwrt-24.10-6.6]
     paths:
-      - '.github/workflows/immortalwrt-mt798x-other-mt7986.yml'
+      - '.github/workflows/immortalwrt-mt798x-other.yml'
       - 'target/linux/mediatek/image/filogic.mk'
       - 'target/linux/mediatek/dts/**'
       - 'target/linux/mediatek/filogic/base-files/**'
@@ -39,8 +45,10 @@ env:
   # 暂不参与编译的 4 台（缺 uboot 支持，定义已在 filogic.mk/dts 里）：
   #   tplink_tl-7dr7299-v1 bananapi_bpi-r4-lite glinet_gl-mt3600be tenda_be12-pro
   DEVICE_LIST: >-
-    clx_s20l hf_m7986r1-emmc hf_m7986r1-nand
-    ikuai_q6000 ikuai_q6000-emmc jdcloud_re-cs-05
+    cetron_ct3003-mod cmcc_a10-mod cmcc_rax3000m-emmc cmcc_rax3000m-nand cmcc_xr30-emmc cmcc_xr30-nand
+    cudy_tr3000-256mb-v1 cudy_tr3000-mod fzs_5gcpe-p3 globitel_bt-r320 huasifei_ws3006
+    huasifei_ws3009 ikuai_q3000 tenbay_wr3000k xiaomi_mi-router-wr30u
+    clx_s20l hf_m7986r1-emmc hf_m7986r1-nand ikuai_q6000 ikuai_q6000-emmc jdcloud_re-cs-05
     xiaomi_redmi-router-ax6000 bananapi_bpi-r3-mini-emmc bananapi_bpi-r3-mini-nand
 
 permissions:
@@ -80,8 +88,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-imm-mt798x-ported-7986-${{ github.run_id }}
-          restore-keys: ccache-imm-mt798x-ported-7986-
+          key: ccache-imm-mt798x-ported-${{ github.run_id }}
+          restore-keys: ccache-imm-mt798x-ported-
 
       - name: 克隆源码
         run: |
@@ -164,10 +172,6 @@ jobs:
             # 选了 TAR_XZ（tar 带 xz）就必须同时选 xz-utils，否则 store 会被静默压成 n
             echo "CONFIG_PACKAGE_xz-utils=y"
           } > .config
-          # [2026-12-08 修复] 本树无 package/kernel/mt76 源码，开源 kmod-mt7915e 会被
-          # defconfig 静默丢弃，编出的固件没有无线。注入本树闭源 mt_wifi 栈（MT7986）。
-          # 注意：本 workflow 不 checkout，源码 clone 到 imm/，片段用 imm 仓库里的同分支文件。
-          cat ".github/configs/wifi-closed-mt7986.config" >> .config
           make defconfig
 
           # MULTI_PROFILE 下 defconfig 会展开 filogic 全部机型，把白名单外的整行删掉再写 n
@@ -192,16 +196,6 @@ jobs:
           want=$(echo $DEVICE_LIST | wc -w)
           echo ">>> 已选设备 $n_on / 期望 $want"
           [ "$n_on" = "$want" ] || { grep '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_' .config | grep '=y$'; echo "::error::设备数 $n_on != $want"; exit 1; }
-          echo "===== 闭源 mt_wifi 配置复核（defconfig 后，MT7986）====="
-          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg \
-                   kmod-conninfra kmod-warp; do
-            grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
-              || { echo "::error::${p} 未生效（闭源 mt_wifi 无线将不可用）"; exit 1; }
-            echo "  [ok] $p"
-          done
-          grep -qE '^CONFIG_MTK_MT_WIFI=m$' .config \
-            || { echo "::error::CONFIG_MTK_MT_WIFI 未生效"; exit 1; }
-          echo "✔ MTK 闭源 mt_wifi 配置栈已全部生效"
           grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config || { echo "::error::argon 主题未选中"; exit 1; }
           grep -qE '^CONFIG_PACKAGE_luci-app-store=[ym]$' .config || { echo "::error::iStore(luci-app-store) 未选中"; exit 1; }
           # iStore 的中文翻译内置在 luci-app-store 里，istore 源并没有独立的
@@ -396,6 +390,12 @@ jobs:
           done
           [ -z "$missing" ] || { echo "::error::这些机型没有固件:$missing"; exit 1; }
 
+          # XR30 NAND 必须同时产出 factory.bin（UBI，首次刷机）和 sysupgrade.bin（升级）
+          for kind in factory sysupgrade; do
+            ls ../out | grep -q "cmcc_xr30-nand.*${kind}" \
+              || { echo "::error::cmcc_xr30-nand 缺少 $kind 产物"; exit 1; }
+          done
+          echo "✔ cmcc_xr30-nand 的 factory + sysupgrade 双产物齐全"
           echo "✔ 共 $n 个固件，机型齐全"
 
       - name: 核对镜像内包清单（主题 / iStore / 中文 / WiFi 驱动）
@@ -406,24 +406,26 @@ jobs:
             echo "--- $m"
             grep -E 'luci-theme-argon|luci-app-store|luci-i18n-store-zh-cn|luci-i18n-base-zh-cn' "$m" || echo "  (缺)"
           done
-          # WiFi：本树无 mt76 源码，只有闭源 mt_wifi；校验闭源五件套真的进镜像
-          echo "===== WiFi 核对（MTK 闭源 mt_wifi 五件套，MT7986）====="
+          # WiFi：白名单机型以 mt7915e + MT7981/7986 固件为主（开源 mt76 栈）
+          # 多设备共用 manifest，发现任一套 MTK WiFi 驱动即认为无线已进镜像
+          echo "===== WiFi 驱动包核对 ====="
           wifi_fail=0
           for m in $(ls bin/targets/mediatek/filogic/*.manifest | head -3); do
-            for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg; do
-              if grep -Eq "^${p}[[:space:]]" "$m"; then
-                echo "  [ok] $(basename "$m") 含 $p"
-              else
-                echo "::error::$(basename "$m") 缺 WiFi 包 $p（闭源 mt_wifi 无线将不可用）"
-                wifi_fail=1
-              fi
+            hit=0
+            for p in kmod-mt7915e kmod-mt7986-firmware kmod-mt7981-firmware; do
+              grep -Eq "^${p}[[:space:]]" "$m" && hit=1
             done
+            if [ "$hit" -eq 1 ]; then
+              echo "  [ok] $m 含 MTK WiFi 驱动"
+            else
+              echo "::error::$m 里没有任何 MTK WiFi 驱动（无线将不可用）"
+              wifi_fail=1
+            fi
           done
           if [ "$wifi_fail" -ne 0 ]; then
-            echo "::error::MTK 闭源 WiFi 栈未全部进镜像，拒绝标记为成功"
+            echo "::error::WiFi 驱动未进镜像，拒绝标记为成功"
             exit 1
           fi
-          echo "✔ MTK 闭源 mt_wifi 五件套全部进镜像"
 
       - name: 发布 Release
         if: github.event_name != 'workflow_dispatch' || inputs.make_release
@@ -434,16 +436,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -e
-          TAG="ImmortalWrt-MT798x-Ported-MT7986-$(TZ=Asia/Shanghai date +%Y-%m-%d)"
+          TAG="ImmortalWrt-MT798x-Ported-$(TZ=Asia/Shanghai date +%Y-%m-%d)"
           echo ">>> 发布 $TAG"
           {
-            echo "### ImmortalWrt MT798x 移植机型 MT7986（lede ported）"
+            echo "### ImmortalWrt MT798x 移植机型（lede ported）"
             echo "- 源码：[s9xxx/immortalwrt-mt798x-6.6](${REPO_URL}/tree/${REPO_BRANCH})"
             echo "- 内核：6.6 / 目标：mediatek filogic"
             echo "- 默认主题：luci-theme-argon（feeds 自带）"
             echo "- 含 iStore 软件中心 + 简体中文语言包（界面已强制 zh_cn）"
-            echo "- 无线：本树闭源 mt_wifi 栈（kmod-mt_wifi + mtwifi-cfg），MT7986
-            - 无线增强：CN 国码 + 5G HE160 / 2.4G HE40 + 802.11k/v/r + beamformee"
+            echo "- 无线增强：CN 国码 + 5G HE160 / 2.4G HE40 + 802.11k/v/r + beamformee"
             echo "- 编译时间：$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S') (UTC+8)"
             echo "- 默认 IP：192.168.1.1 / 用户名 root / 密码：无"
             echo
@@ -462,7 +463,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-imm-mt798x-ported-7986
+          name: build-log-imm-mt798x-ported
           path: |
             imm/*.log
             imm/.config

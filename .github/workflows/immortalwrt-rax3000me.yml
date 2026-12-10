@@ -304,8 +304,6 @@ jobs:
           PY
           echo 'CONFIG_IMAGEOPT=y' >> .config
           echo 'CONFIG_VERSIONOPT=y' >> .config
-          # [2026-12-08 修复] 本树无 mt76 源码，注入闭源 mt_wifi 栈（MT7981 RAX3000M-e）
-          cat "$GITHUB_WORKSPACE/.github/configs/wifi-closed-mt7981.config" >> .config
           make defconfig
 
           python3 - "$DEVICE" <<'PY'
@@ -362,16 +360,8 @@ jobs:
           fi
           grep -q '^CONFIG_PACKAGE_uhttpd=y$' .config || { echo "::error::uhttpd 未选中"; exit 1; }
           grep -q '^CONFIG_PACKAGE_dropbear=y$' .config || { echo "::error::dropbear 未选中"; exit 1; }
-          echo "===== 闭源 mt_wifi 配置复核（defconfig 后，MT7981）====="
-          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg \
-                   kmod-conninfra kmod-warp; do
-            grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
-              || { echo "::error::${p} 未生效（闭源 mt_wifi 无线将不可用）"; exit 1; }
-            echo "  [ok] $p"
-          done
-          grep -qE '^CONFIG_MTK_MT_WIFI=m$' .config \
-            || { echo "::error::CONFIG_MTK_MT_WIFI 未生效"; exit 1; }
-          echo "✔ MTK 闭源 mt_wifi 配置栈已全部生效"
+          grep -qE '^CONFIG_PACKAGE_(wpad-basic-mbedtls|wpad-openssl|wpad-mbedtls|wpad)=y$' .config \
+            || { echo "::error::wpad 未选中，无线起不了 AP"; exit 1; }
 
           # 首启双频无线：按 band 判断（不写死 path/phy），SSID 用本机型名
           mkdir -p files/etc/uci-defaults
@@ -697,11 +687,10 @@ jobs:
           else
             echo "===== 包清单校验（$(wc -l < "$PKGS") 个包）====="
             miss=0
-            for k in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg \
-                     luci-app-store "luci-theme-${THEME}" luci-i18n-base-zh-cn; do
+            for k in kmod-mt7915e mt7981-wo-firmware luci-app-store "luci-theme-${THEME}" luci-i18n-base-zh-cn; do
               if grep -qx "$k" "$PKGS"; then echo "  [ok] $k"; else echo "  [FAIL] 缺 $k"; miss=$((miss+1)); fi
             done
-            # 闭源 mt_wifi 自带 AP 功能，不依赖 wpad-*
+            if grep -qE '^(wpad-basic-mbedtls|wpad-openssl|wpad-mbedtls|wpad)$' "$PKGS"; then echo "  [ok] wpad"; else echo "  [FAIL] 缺 wpad"; miss=$((miss+1)); fi
             [ "$miss" -eq 0 ] || { echo "::error::镜像清单校验失败 $miss 项"; exit 1; }
           fi
 
