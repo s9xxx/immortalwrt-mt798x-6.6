@@ -13,6 +13,7 @@
 
 	aliases {
 		serial0 = &uart0;
+		label-mac-device = &gmac0;
 		led-boot = &led_status_red;
 		led-failsafe = &led_status_red;
 		led-running = &led_status_green;
@@ -68,6 +69,9 @@
 		compatible = "mediatek,eth-mac";
 		reg = <0>;
 		phy-mode = "2500base-x";
+
+		nvmem-cells = <&macaddr_factory_0a 0>;
+		nvmem-cell-names = "mac-address";
 
 		fixed-link {
 			speed = <2500>;
@@ -128,6 +132,24 @@
 				label = "Factory";
 				reg = <0x0180000 0x01e0000>;
 				read-only;
+
+				nvmem-layout {
+					compatible = "fixed-layout";
+					#address-cells = <1>;
+					#size-cells = <1>;
+
+					macaddr_factory_04: macaddr@04 {
+						compatible = "mac-base";
+						reg = <0x04 0x6>;
+						#nvmem-cell-cells = <1>;
+					};
+
+					macaddr_factory_0a: macaddr@0a {
+						compatible = "mac-base";
+						reg = <0x0a 0x6>;
+						#nvmem-cell-cells = <1>;
+					};
+				};
 			};
 
 			partition@360000 {
@@ -158,6 +180,8 @@
 		port@0 {
 			reg = <0>;
 			label = "wan";
+			nvmem-cells = <&macaddr_factory_04 0>;
+			nvmem-cell-names = "mac-address";
 		};
 
 		port@1 {
