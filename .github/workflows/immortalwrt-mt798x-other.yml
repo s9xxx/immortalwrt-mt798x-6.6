@@ -278,6 +278,7 @@ jobs:
           PYEOF
 
       - name: 启用 ccache
+        working-directory: imm
         run: |
           grep -qxF "CONFIG_CCACHE=y" .config || echo "CONFIG_CCACHE=y" >> .config
           make defconfig >/dev/null
@@ -475,3 +476,4 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
           include-hidden-files: true
+
