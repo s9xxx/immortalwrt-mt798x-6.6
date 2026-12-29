@@ -1,7 +1,7 @@
 #=====================================================================================
 # Build ImmortalWrt-MT798x-6.6 (s9xxx) for lede/Kwrt 移植机型（mt798x / filogic）
 #=====================================================================================
-# 覆盖 tvliving/lede 有、immortalwrt-mt798x-6.6 原本没有的 filogic 设备（本 workflow 先编 24 台，
+# 覆盖 tvliving/lede 有、immortalwrt-mt798x-6.6 原本没有的 filogic 设备（本 workflow 只编 MT7981 的 15 台，
 #   mt7981: cetron_ct3003-mod / cmcc_a10-mod / cmcc_rax3000m-emmc / cmcc_rax3000m-nand /
 #           cmcc_xr30-emmc / cmcc_xr30-nand / cudy_tr3000-256mb-v1 / cudy_tr3000-mod / fzs_5gcpe-p3 /
 #           globitel_bt-r320 / huasifei_ws3006 / huasifei_ws3009 / ikuai_q3000 /
@@ -19,7 +19,7 @@
 #   - 定时：每周一、周三 北京时间 12:00（UTC 04:00）
 #=====================================================================================
 
-name: 🏗️ ImmortalWrt MT798x 移植机型 (lede ported)
+name: 🏗️ ImmortalWrt MT798x 移植机型 MT7981 (lede ported)
 
 on:
   workflow_dispatch:
@@ -33,6 +33,7 @@ on:
     branches: [openwrt-24.10-6.6]
     paths:
       - '.github/workflows/immortalwrt-mt798x-other.yml'
+      - '.github/workflows/immortalwrt-mt798x-other-mt7986.yml'
       - 'target/linux/mediatek/image/filogic.mk'
       - 'target/linux/mediatek/dts/**'
       - 'target/linux/mediatek/filogic/base-files/**'
@@ -48,8 +49,6 @@ env:
     cetron_ct3003-mod cmcc_a10-mod cmcc_rax3000m-emmc cmcc_rax3000m-nand cmcc_xr30-emmc cmcc_xr30-nand
     cudy_tr3000-256mb-v1 cudy_tr3000-mod fzs_5gcpe-p3 globitel_bt-r320 huasifei_ws3006
     huasifei_ws3009 ikuai_q3000 tenbay_wr3000k xiaomi_mi-router-wr30u
-    clx_s20l hf_m7986r1-emmc hf_m7986r1-nand ikuai_q6000 ikuai_q6000-emmc jdcloud_re-cs-05
-    xiaomi_redmi-router-ax6000 bananapi_bpi-r3-mini-emmc bananapi_bpi-r3-mini-nand
 
 permissions:
   contents: write
@@ -88,8 +87,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ccache-imm-mt798x-ported-${{ github.run_id }}
-          restore-keys: ccache-imm-mt798x-ported-
+          key: ccache-imm-mt798x-ported-mt7981-${{ github.run_id }}
+          restore-keys: ccache-imm-mt798x-ported-mt7981-
 
       - name: 克隆源码
         run: |
@@ -172,6 +171,9 @@ jobs:
             # 选了 TAR_XZ（tar 带 xz）就必须同时选 xz-utils，否则 store 会被静默压成 n
             echo "CONFIG_PACKAGE_xz-utils=y"
           } > .config
+          # [2026-12-29 修复] 本树无 package/kernel/mt76 源码，开源 kmod-mt7915e 会被
+          # defconfig 静默丢弃，编出的固件无无线；注入本树闭源 mt_wifi 栈（MT7981）。
+          cat ".github/configs/wifi-closed-mt7981.config" >> .config
           make defconfig
 
           # MULTI_PROFILE 下 defconfig 会展开 filogic 全部机型，把白名单外的整行删掉再写 n
@@ -196,6 +198,16 @@ jobs:
           want=$(echo $DEVICE_LIST | wc -w)
           echo ">>> 已选设备 $n_on / 期望 $want"
           [ "$n_on" = "$want" ] || { grep '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_' .config | grep '=y$'; echo "::error::设备数 $n_on != $want"; exit 1; }
+          echo "===== 闭源 mt_wifi 配置复核（defconfig 后，MT7981）====="
+          for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg \
+                   kmod-conninfra kmod-warp wpad-openssl; do
+            grep -qE "^CONFIG_PACKAGE_${p}=y$" .config \
+              || { echo "::error::${p} 未生效（闭源 mt_wifi 无线将不可用）"; exit 1; }
+            echo "  [ok] $p"
+          done
+          grep -qE '^CONFIG_MTK_MT_WIFI=m$' .config \
+            || { echo "::error::CONFIG_MTK_MT_WIFI 未生效"; exit 1; }
+          echo "✔ MTK 闭源 mt_wifi 配置栈已全部生效"
           grep -q '^CONFIG_PACKAGE_luci-theme-argon=y$' .config || { echo "::error::argon 主题未选中"; exit 1; }
           grep -qE '^CONFIG_PACKAGE_luci-app-store=[ym]$' .config || { echo "::error::iStore(luci-app-store) 未选中"; exit 1; }
           # iStore 的中文翻译内置在 luci-app-store 里，istore 源并没有独立的
@@ -412,24 +424,21 @@ jobs:
             echo "--- $m"
             grep -E 'luci-theme-argon|luci-app-store|luci-i18n-store-zh-cn|luci-i18n-base-zh-cn' "$m" || echo "  (缺)"
           done
-          # WiFi：白名单机型以 mt7915e + MT7981/7986 固件为主（开源 mt76 栈）
-          # 多设备共用 manifest，发现任一套 MTK WiFi 驱动即认为无线已进镜像
-          echo "===== WiFi 驱动包核对 ====="
+          # WiFi：本树无 mt76 源码，只有闭源 mt_wifi；校验闭源六件套真的进镜像（MT7981）
+          echo "===== WiFi 核对（MTK 闭源 mt_wifi 六件套，MT7981）====="
           wifi_fail=0
           for m in $(ls bin/targets/mediatek/filogic/*.manifest | head -3); do
-            hit=0
-            for p in kmod-mt7915e kmod-mt7986-firmware kmod-mt7981-firmware; do
-              grep -Eq "^${p}[[:space:]]" "$m" && hit=1
+            for p in kmod-mt_wifi mtwifi-cfg wifi-scripts wireless-regdb luci-app-mtwifi-cfg wpad-openssl; do
+              if grep -Eq "^${p}[[:space:]]" "$m"; then
+                echo "  [ok] $(basename "$m") 含 $p"
+              else
+                echo "::error::$(basename "$m") 缺 WiFi 包 $p（闭源 mt_wifi 无线将不可用）"
+                wifi_fail=1
+              fi
             done
-            if [ "$hit" -eq 1 ]; then
-              echo "  [ok] $m 含 MTK WiFi 驱动"
-            else
-              echo "::error::$m 里没有任何 MTK WiFi 驱动（无线将不可用）"
-              wifi_fail=1
-            fi
           done
           if [ "$wifi_fail" -ne 0 ]; then
-            echo "::error::WiFi 驱动未进镜像，拒绝标记为成功"
+            echo "::error::MTK 闭源 WiFi 栈未全部进镜像，拒绝标记为成功"
             exit 1
           fi
 
