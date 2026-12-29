@@ -776,7 +776,8 @@ jobs:
           for s in \
             rust rustdesk-server luci-app-rustdesk-server luci-i18n-rustdesk-server-zh-cn \
             shadowsocks-rust-sslocal shadowsocks-rust-ssmanager shadowsocks-rust-ssserver \
-            shadowsocks-rust-ssservice shadowsocks-rust-ssurl librespeed-cli-rust; do
+            shadowsocks-rust-ssservice shadowsocks-rust-ssurl librespeed-cli-rust \
+            tuic-server; do
             echo "# CONFIG_PACKAGE_${s} is not set" >> .config
           done
           echo "# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client is not set" >> .config
@@ -821,6 +822,12 @@ jobs:
             echo "# CONFIG_PACKAGE_${s} is not set" >> .config
           done
           make defconfig
+          # tuic-server 1.0.0 依赖 parking_lot 0.13 / lock_api 0.5 要求 rustc>=1.95，
+          # 而 feeds 的 rust 为 1.94.1；若被依赖重新拉起，直接移除 feed 链接避免编译。
+          if grep -q '^CONFIG_PACKAGE_tuic-server=y$' .config; then
+            sed -i 's/^CONFIG_PACKAGE_tuic-server=y$/# CONFIG_PACKAGE_tuic-server is not set/' .config
+            rm -rf feeds/packages/net/tuic-server package/feeds/packages/tuic-server
+          fi
           if grep -q '^CONFIG_PACKAGE_rust=y$' .config; then
             echo "::error::rust 仍被选中，host 编译会失败"; exit 1
           fi
@@ -1156,3 +1163,4 @@ jobs:
           done
           echo "::error::Release 上传失败，产物已保留在 Actions artifacts"
           exit 1
+

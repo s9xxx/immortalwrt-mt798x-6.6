@@ -370,6 +370,13 @@ jobs:
             sed -i 's/^CONFIG_KERNEL_DEBUG_INFO_BTF=y/# CONFIG_KERNEL_DEBUG_INFO_BTF is not set/' .config
           fi
           make defconfig
+          # tuic-server 1.0.0 的 Rust 依赖要求 rustc>=1.95，feeds 的 rust 为 1.94.1，
+          # 编译会报 Error 101 拖挂 make world；非固件必需，直接关闭并移除 feed 链接。
+          sed -i 's/^CONFIG_PACKAGE_tuic-server=y$/# CONFIG_PACKAGE_tuic-server is not set/' .config
+          if grep -q '^CONFIG_PACKAGE_tuic-server=y$' .config; then
+            rm -rf feeds/packages/net/tuic-server package/feeds/packages/tuic-server
+          fi
+          echo "# CONFIG_PACKAGE_tuic-server is not set" >> .config
           sed -i '/^CONFIG_VERSION_DIST=/d' .config
           echo "CONFIG_VERSION_DIST=\"$DIST\"" >> .config
 
@@ -836,3 +843,4 @@ jobs:
           done
           echo "::error::Release 上传失败，产物已保留在 Actions artifacts"
           exit 1
+
